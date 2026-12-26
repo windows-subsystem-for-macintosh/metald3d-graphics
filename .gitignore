@@ -17,3 +17,10 @@ __pycache__/
 *.o
 *.log
 .env
+# WSM per-user shader specializations (never distribute guest caches)
+*.nir
+*.bind
+*.ps.hlsl
+*.vs.hlsl
+*.spv
+*.cache

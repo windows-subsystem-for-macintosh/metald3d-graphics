@@ -1,10 +1,18 @@
 # MetalD3D
 
-**Metal AIR → HLSL → DXIL → Direct3D 12**，面向 WSM 的实验后端。不是将 D3DMetal 反编译或逆序调用，也不经过 Vulkan。
+**Metal → Direct3D 12**，面向 WSM 的实验图形后端。不是将 D3DMetal 反编译或逆序调用。
 
-这是离线翻译器与小型 D3D12 命令回放器。输入为开发者自己的 Metal 测试库；输出为着色器、绑定清单和 GPU 读回结果。尚未替换 macOS 的 Metal.framework、WindowServer 或 WSM 的完整 Reims 渲染器。不能把独立回放速度当作桌面帧率。
+## WSM 实时绘制
 
-## 已验证
+在已配置的 WSM 目录打开 **WSM-MetalD3D.cmd**。实时路径保留 Reims、metal2vulkan 和 Vulkan 命令前端，将符合条件的真实 Metal 绘制转到 Adreno 的 D3D12 图形队列。GPU 完成后把结果写回客体渲染目标，跳过相应的软件光栅化。未覆盖的绘制继续走 Lavapipe。新着色器可在 MateBook 上按需编译，经软件结果对照再启用。
+
+[实时接入、运行、复现与限制](docs/WSM.md) · [队列实现](runtime/wsm/backend.cpp) · [着色器编译](src/metald3d/wsm/compile.py)
+
+## 独立 AIR 回放（不依赖 Vulkan）
+
+仓库还提供离线翻译器与小型 D3D12 命令回放器。输入为开发者自己的 Metal 测试库；输出为着色器、绑定清单和 GPU 读回结果。尚未替换 macOS 的 Metal.framework、WindowServer 或 WSM 的完整 Reims 渲染器。不能把独立回放速度当作桌面帧率。
+
+### 回放已验证
 
 在 MateBook E Go 的 WSL2 ARM64 环境中用 DXCore 选择 **Qualcomm(R) Adreno(TM) 8cx Gen 3**，禁用软件回退。项目自编译的 G2 测试库共 **23 个 AIR 入口：5 个计算、6 个顶点、12 个片元**。均已由 DXC 编译，并参与 Adreno 实机回放。初版支持 12 个，第二版增加了平铺几何、纹理写入、线性/点采样、三附件、半精度和多重采样等路径。
 
@@ -75,12 +83,12 @@ build/wsl/metald3d-replay build/shaders Adreno
 
 Windows x64 也可从 x64 VS Developer Command Prompt 运行 tools\build-windows.cmd，再执行 build\metald3d-replay.exe build\shaders Adreno。
 
-## 设计边界
+## 独立回放的设计边界
 
 - 入口与参数来自真实 AIR；回放命令由本仓库的 C++ 测试端创建，不截取其他应用的命令。
 - 支持有限直线 SSA、向量重排、算术、定长缓冲与部分 AIR intrinsic。当前实现不是通用 LLVM 解释器。使用固定的测试资源布局，32 位索引，范围由提交端保证。
 - 单队列，显式 barrier、fence 与时间戳。现阶段每批同步回读，属于正确性验证，不是性能模型。
-- WSM 现有的 Adreno 桌面输出在独立模块中完成，与本仓库的 AIR 回放是两项不同能力。后续接入必须按完整批次判定支持范围，不能把未支持的指令当作成功，也不能直接跨后端使用原始 GPU 指针。
+- WSM 现有的 Adreno 桌面输出在独立模块中完成，与本仓库的 AIR 回放是两项不同能力。实时接入按绘制和同步边界判定支持范围，不能把未支持的指令当作成功，也不能直接跨后端使用原始 GPU 指针。
 
 许可证：GPL-3.0-or-later。
 

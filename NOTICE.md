@@ -20,3 +20,13 @@ Architecture references (no source from either driver is linked):
 guest/host split. The latter separates AIR translation, resource planning and hardware
 submission. The target here is D3D12, not an A740 PM4 driver. This project does not depend on
 Apple D3DMetal or implement Direct3D-to-Metal.
+
+## WSM execution bridge
+
+The bridge is specific to the documented scratch version of
+[Mesa](https://www.mesa3d.org/). Mesa is not vendored. The overlay tool verifies
+upstream file identities, retains their license notices and inserts the project
+adapter only in a separate build. The runtime uses API and format declarations
+from Mesa, Microsoft DirectX-Headers and the installed WSL runtime. Distribute
+neither locally generated system shader caches nor host SDKs as repository code.
+See [the live build notes](docs/WSM.md) for dependency versions.
