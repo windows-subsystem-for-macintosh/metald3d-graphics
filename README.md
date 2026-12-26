@@ -16,7 +16,7 @@
 | 多目标 | 两个 RGBA16F 和一个 R32F，四个 pass，每个 pass 核对 12,288 个附件像素。 |
 | 4× MSAA | 顶点属性、逐样本着色与 resolve，BGRA 读回 (96, 57, 13, 255)。 |
 
-[完整实机记录](evidence/adreno.txt) · [入口与绑定](evidence/manifest.json) · [DXIL 指纹](evidence/dxc.txt) · [第一阶段](evidence/adreno-first.txt) · [WSM 接口与边界](docs/WSM.md) · [来源](NOTICE.md)
+[WSL ARM64 实机记录](evidence/adreno.txt) · [Windows x64 实机记录](evidence/adreno-windows-x64.txt) · [入口与绑定](evidence/manifest.json) · [DXIL 指纹](evidence/dxc.txt) · [第一阶段](evidence/adreno-first.txt) · [WSM 接口与边界](docs/WSM.md) · [来源](NOTICE.md)
 
 **23/23 只是这一个测试库**，不是对其他应用的兼容率。纹理试验使用 RGBA32F 而非 XR10 编码；多附件用独立纹理和明确 pass 边界，并非任意 memoryless、同一 draw 内读写或重叠图元。并未验证所有上游测试模式。GPU 时间戳仅覆盖命令执行范围，不包含编译、资源建立和登录。
 
@@ -62,7 +62,7 @@ cmake --build build/wsl --parallel 4
 build/wsl/metald3d-replay build/shaders Adreno
 ~~~
 
-Windows 可从带 Windows SDK 的 VS Developer Command Prompt 运行 tools\build-windows.cmd，再执行 build\metald3d-replay.exe build\shaders Adreno。默认只选名字含 Adreno 的硬件，第二个参数是可选适配器名片段。
+同一台 MateBook 上的 Windows x64 版本也通过全部回放（Windows on Arm 的 x64 仿真，不是原生 ARM64 Windows 构建）。两套执行文件共用同一份 DXIL，校验脚本会比较除 GPU 计时外的所有输出。Windows 可从带 Windows SDK 的 VS Developer Command Prompt 运行 tools\build-windows.cmd，再执行 build\metald3d-replay.exe build\shaders Adreno。默认只选名字含 Adreno 的硬件，第二个参数是可选适配器名片段。
 
 ## 设计边界
 

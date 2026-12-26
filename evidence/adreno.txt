@@ -24,4 +24,4 @@ carry_three_read0 checked=12288 wrong=0
 resolved BGRA=96,57,13,255
 vertex attribute + sample index + 4x resolve checked=4096 wrong=0
 entries=23 carry_three carry_three_read0 carry_three_short fetch_fragment fetch_rounded photo_planes route_fetch route_seed route_vertex seed_three surface_capture surface_coords tiles_vertex tri_fragment_buffer tri_fragment_own tri_vertex_buffer tri_vertex_own triple_plus_one whole_vertex whole_vertex_twice xr_alpha xr_sample xr_store
-PASS submissions=23 gpu_ticks=16664 gpu_ms=0.867917
+PASS submissions=23 gpu_ticks=17110 gpu_ms=0.891146

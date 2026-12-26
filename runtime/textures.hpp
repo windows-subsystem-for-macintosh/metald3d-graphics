@@ -74,7 +74,7 @@ inline void verify_count(const char* name, unsigned n, unsigned bad) {
 // No GPU virtual address crosses the ABI. A photo-plane pair is bound as two descriptors.
 struct TextureCompute {
     Device& d;
-    const std::string& dir;
+    const std::string dir;
     ComPtr<ID3D12RootSignature> root;
     Heap heap;
     Resource output, read;

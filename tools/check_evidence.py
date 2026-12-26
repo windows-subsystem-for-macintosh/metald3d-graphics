@@ -32,17 +32,22 @@ def main():
             "invalid profile or digest",
         )
         compiled[name] = digest.lower()
-    replay = (data / "adreno.txt").read_text()
-    entries = re.search(r"^entries=(\d+) (.+)$", replay, re.MULTILINE)
-    require(entries is not None and int(entries[1]) == len(outputs) == 23, "entry count")
-    require(set(compiled) == set(outputs) == set(entries[2].split()), "entry sets differ")
-    require("hardware=1" in replay and "Adreno" in replay, "adapter")
-    require("word1000=3000022" in replay, "missing compute reference")
-    require(
-        re.search(r"^PASS submissions=23 gpu_ticks=[1-9][0-9]* ", replay, re.MULTILINE), "missing GPU counters"
-    )
-    errors = re.findall(r"wrong=(\d+)", replay)
-    require(len(errors) == 23 and not any(map(int, errors)), "unexpected comparison results")
+    logs = []
+    for log in ("adreno.txt", "adreno-windows-x64.txt"):
+        replay = (data / log).read_text()
+        logs.append(replay.split("PASS submissions=", 1)[0])
+        entries = re.search(r"^entries=(\d+) (.+)$", replay, re.MULTILINE)
+        require(entries is not None and int(entries[1]) == len(outputs) == 23, "entry count")
+        require(set(compiled) == set(outputs) == set(entries[2].split()), "entry sets differ")
+        require("hardware=1" in replay and "Adreno" in replay, "adapter")
+        require("word1000=3000022" in replay, "missing compute reference")
+        require(
+            re.search(r"^PASS submissions=23 gpu_ticks=[1-9][0-9]* ", replay, re.MULTILINE),
+            "missing GPU counters",
+        )
+        errors = re.findall(r"wrong=(\d+)", replay)
+        require(len(errors) == 23 and not any(map(int, errors)), "unexpected comparison results")
+    require(logs[0] == logs[1], "Windows and WSL differ in their non-timing results")
     if args.artifacts:
         for name, digest in compiled.items():
             for ext, h in [("dxil", digest), ("hlsl", outputs[name]["hlsl_sha256"])]:
@@ -50,7 +55,9 @@ def main():
                 require(
                     hashlib.sha256(content).hexdigest() == h, "artifact mismatch " + name + "." + ext
                 )
-    print("PASS: 23 entries, 23 hardware test results, all DXC profiles match.")
+    print(
+        "PASS: 23 entries, 23 hardware results on both WSL ARM64 and Windows x64, all DXC profiles match."
+    )
 
 
 if __name__ == "__main__":
