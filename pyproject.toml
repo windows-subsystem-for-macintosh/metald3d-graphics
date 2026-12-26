@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "metald3d"
+version = "0.1.0"
+description = "Experimental Metal AIR to Direct3D 12 translation for WSM"
+requires-python = ">=3.10"
+license = {text="GPL-3.0-or-later"}
+
+[project.scripts]
+metald3d = "metald3d.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 104

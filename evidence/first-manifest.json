@@ -1,0 +1,199 @@
+{
+  "library_sha256": "c4d09ac190040748eee6c49f9f65cf5b917a1253554f20760e18994a3cbaf8c6",
+  "translated": [
+    {
+      "name": "triple_plus_one",
+      "stage": "kernel",
+      "profile": "cs_6_0",
+      "bindings": [
+        [
+          "buffer",
+          0,
+          "t0"
+        ],
+        [
+          "buffer",
+          1,
+          "u1"
+        ]
+      ],
+      "air_sha256": "255adeae9354dd47d1804ecae9dd5fabf7ea9ac0f7376a0881c7fd1a23372201",
+      "hlsl_sha256": "3b6d8b41da700984b7a3fd68bc9138827ade736acc7d83a5a79f824b560c6387"
+    },
+    {
+      "name": "tri_vertex_own",
+      "stage": "vertex",
+      "profile": "vs_6_0",
+      "bindings": [],
+      "air_sha256": "f858a895e23c4dba219cec3aaa50bea7e1dd598906eda25f57191f75df453402",
+      "hlsl_sha256": "f84641d5be528e90eb91d918047b276dfe84e64c250cbe0ac41f90831b4fd306"
+    },
+    {
+      "name": "tri_vertex_buffer",
+      "stage": "vertex",
+      "profile": "vs_6_0",
+      "bindings": [
+        [
+          "buffer",
+          0,
+          "t0"
+        ]
+      ],
+      "air_sha256": "6973c3f0cfc1d40e17f9d8dd1607ac49cbe06915403e09ea68175bbbf39950e4",
+      "hlsl_sha256": "99e7fe48af6f64827441ba18ea0b0b843b768bd3347d3c4eee89a30d47d38e49"
+    },
+    {
+      "name": "whole_vertex",
+      "stage": "vertex",
+      "profile": "vs_6_0",
+      "bindings": [],
+      "air_sha256": "bf06fb1a268dbd3e9de24ef30eac77919ae87745dbd9f423b038d2031e41eea8",
+      "hlsl_sha256": "e72ae01b2422c678f6794f2e00d963d79676bb93a0181b896637cde0c4bb7478"
+    },
+    {
+      "name": "whole_vertex_twice",
+      "stage": "vertex",
+      "profile": "vs_6_0",
+      "bindings": [],
+      "air_sha256": "fd8f3247f8cdc166d77ac0ba01cf589e982de6581a6c76645322f66debc430c0",
+      "hlsl_sha256": "25d4445b65569ea03a8310421ba2cc67b0d3af13570fbddf98143554f24f3612"
+    },
+    {
+      "name": "tri_fragment_own",
+      "stage": "fragment",
+      "profile": "ps_6_0",
+      "bindings": [],
+      "air_sha256": "8f9b76bb98004948605e0149f29749ed3f111b77e29f692e8174512a0480c02b",
+      "hlsl_sha256": "9113ef9991e1f8d9a87fcdd03f9c25047ad8c05fa25b468b4b9d38b5008653ab"
+    },
+    {
+      "name": "tri_fragment_buffer",
+      "stage": "fragment",
+      "profile": "ps_6_0",
+      "bindings": [
+        [
+          "buffer",
+          0,
+          "b0"
+        ]
+      ],
+      "air_sha256": "a7be850214acd1b1e9cee13bbdbca29f578874b693c7b39b735bb493b48259ca",
+      "hlsl_sha256": "eee4c3ecc054b0b89dad5c9a07043a310c5251fe4a84ad0b256723932ae88f46"
+    },
+    {
+      "name": "surface_coords",
+      "stage": "fragment",
+      "profile": "ps_6_0",
+      "bindings": [],
+      "air_sha256": "a011c04eb5fbaedbc800db137d041b92074429f3c7af56c809980503f2347241",
+      "hlsl_sha256": "6ccdb59c6048aa23b31eed5fd7e489d52ff3855b0a2ee9dc7d2497f02730a60c"
+    },
+    {
+      "name": "surface_capture",
+      "stage": "fragment",
+      "profile": "ps_6_0",
+      "bindings": [
+        [
+          "texture",
+          0,
+          "t1"
+        ]
+      ],
+      "air_sha256": "cd566f47a1888c46f6d68b55a9ce322066300d69368ec8b0224d28ed91feaa4f",
+      "hlsl_sha256": "a0b3fe184ca01913265c64df246ad03bf56cc42def4f67fc9ed047b7d84b3b3f"
+    },
+    {
+      "name": "fetch_fragment",
+      "stage": "fragment",
+      "profile": "ps_6_0",
+      "bindings": [
+        [
+          "previous-pass-color",
+          0,
+          "t1"
+        ]
+      ],
+      "air_sha256": "f61fa39efe7995b5de0dd19bc37c32ab1dd2db92e3f1861e00c657487fe5bc38",
+      "hlsl_sha256": "664506d241c111bd21fc080deb0376e032d893c91b81b8c21940e64359c65d5d"
+    },
+    {
+      "name": "fetch_rounded",
+      "stage": "fragment",
+      "profile": "ps_6_0",
+      "bindings": [
+        [
+          "previous-pass-color",
+          0,
+          "t1"
+        ],
+        [
+          "buffer",
+          1,
+          "b1"
+        ]
+      ],
+      "air_sha256": "d2cb7636b535bbfcbe3deea2c1a0ed5fba6fadabec053ed3bc8f19a1715eeb9e",
+      "hlsl_sha256": "2e190eeb86e3753d075eb01c5de3e02570f75edcbec0a0da7af2fd0f3f74c0fc"
+    },
+    {
+      "name": "route_fetch",
+      "stage": "fragment",
+      "profile": "ps_6_0",
+      "bindings": [
+        [
+          "previous-pass-color",
+          0,
+          "t1"
+        ]
+      ],
+      "air_sha256": "dd3d8bde9a98206dc60d6c32d5cd546aa7120b838c3b7e369b5ab02dd6412ca5",
+      "hlsl_sha256": "552f74af52b0df9e2999722f2904d228fa7c4747f12a6f146e9eda34894b0714"
+    }
+  ],
+  "refused": [
+    {
+      "name": "xr_alpha",
+      "reason": "need exactly one texture SRV"
+    },
+    {
+      "name": "photo_planes",
+      "reason": "unsupported argument: indirect_buffer"
+    },
+    {
+      "name": "xr_store",
+      "reason": "unsupported argument: texture"
+    },
+    {
+      "name": "xr_sample",
+      "reason": "unsupported argument: texture"
+    },
+    {
+      "name": "tiles_vertex",
+      "reason": "unsupported Metal buffer layout"
+    },
+    {
+      "name": "route_vertex",
+      "reason": "unsupported argument: vertex_input"
+    },
+    {
+      "name": "seed_three",
+      "reason": "unsupported AIR intrinsic: convert.f.v4f16.f.v4f32"
+    },
+    {
+      "name": "carry_three",
+      "reason": "unsupported argument: render_target"
+    },
+    {
+      "name": "carry_three_short",
+      "reason": "unsupported argument: render_target"
+    },
+    {
+      "name": "carry_three_read0",
+      "reason": "unsupported argument: render_target"
+    },
+    {
+      "name": "route_seed",
+      "reason": "unsupported argument: fragment_input"
+    }
+  ]
+}
