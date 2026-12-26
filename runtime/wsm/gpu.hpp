@@ -2,6 +2,8 @@
 #pragma once
 #include "../multipass.hpp"
 #include "guest.hpp"
+#include "scheduling.hpp"
+#include "transfer.hpp"
 #include <memory>
 #include <deque>
 #include <tuple>
@@ -120,7 +122,7 @@ inline int validate_draw(const Draw& d) {
 
 struct GPU {
     Device device{"Adreno"};
-    Heap rtv{device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1};
+    Heap rtv{device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, batchLimit};
     Heap views{device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, bindings * batchLimit};
     Heap samplers{device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, bindings * batchLimit};
     Mapped upload{device, uploadCap, D3D12_HEAP_TYPE_UPLOAD};
@@ -133,18 +135,47 @@ struct GPU {
     std::map<std::string, std::unique_ptr<Shader>> shaders;
     std::deque<Image> pool;
     size_t cycle = 0, offset = 0;
-    uint64_t reused = 0, refresh = 0;
+    uint64_t reused = 0, refresh = 0, links = 0;
+    std::vector<std::pair<Produced, Image*>> resident;
+    Image* current(const md_image& v, unsigned mip) {
+        for (const auto& x : resident)
+            if (x.first.matches(v, mip))
+                return x.second;
+        return nullptr;
+    }
+    bool consumed(const md_input& s, const std::vector<Draw>& draws, size_t index) {
+        const auto target = described(s);
+        for (; index < draws.size(); ++index)
+            for (const auto& v : draws[index].material.textures)
+                if (v.base)
+                    for (unsigned j = 0; j < v.mip_count; j++)
+                        if (target.matches(v, j))
+                            return true;
+        return false;
+    }
     unsigned row = 0;
+    uint64_t trimmed = 0;
     unsigned left = 0, top = 0, right = 0, bottom = 0;
-    void bounds(const std::vector<Draw>& draws) {
+    struct Return {
+        uint8_t* dst;
+        unsigned pitch, rowPitch, width, height, offset;
+    };
+    std::vector<Return> returns;
+    unsigned outOffset = 0;
+    size_t totalRead = 0;
+    void bounds(const std::vector<Draw>& draws, size_t first, size_t end) {
         left = top = UINT32_MAX;
         right = bottom = 0;
-        for (const auto& draw : draws) {
+        for (size_t index = first; index < end; ++index) {
+            const auto& draw = draws[index];
             const auto& s = draw.meta;
-            left = std::min(left, s.left);
-            right = std::max(right, s.right);
-            top = std::min(top, s.top);
-            bottom = std::max(bottom, s.bottom);
+            auto r = clip_of(draw);
+            trimmed +=
+                uint64_t(s.right - s.left) * (s.bottom - s.top) - uint64_t(r.r - r.l) * (r.b - r.t);
+            left = std::min(left, r.l);
+            right = std::max(right, r.r);
+            top = std::min(top, r.t);
+            bottom = std::max(bottom, r.b);
             // Sampling via a regular SRV may address arbitrary texels.
             if (draw.linked) {
                 left = top = 0;
@@ -186,6 +217,7 @@ struct GPU {
         D3D12_TEXTURE_COPY_LOCATION dst{}, image{};
         dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
         dst.pResource = readback.memory.Get();
+        dst.PlacedFootprint.Offset = outOffset;
         dst.PlacedFootprint.Footprint = {DXGI_FORMAT(texture.format), right - left, bottom - top, 1, row};
         image.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
         image.pResource = texture.res.Get();
@@ -353,6 +385,13 @@ struct GPU {
         Image* texture;
     };
     Image& source(const md_image& v, std::vector<Seen>& cache) {
+        if (v.mip_count == 1) {
+            if (auto* from = current(v, 0)) {
+                from->transition(device, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                ++links;
+                return *from;
+            }
+        }
         for (auto& item : cache) {
             const md_image& old = *item.view;
             if (v.base == old.base && v.width == old.width && v.height == old.height &&
@@ -365,12 +404,30 @@ struct GPU {
         Image& t = obtain(v.width, v.height, stored_format(v.format), v.mip_count, false, key);
         t.lastInput = key;
         const auto size = span(v);
-        const bool remember = size >= 96 * 1024 && size < 10 * 1024 * 1024;
+        bool fromGpu = false;
+        for (unsigned j = 0; j < v.mip_count; j++)
+            if (current(v, j))
+                fromGpu = true;
+        if (fromGpu)
+            t.memo.clear();
+        const bool remember = !fromGpu && size >= 96 * 1024 && size < 10 * 1024 * 1024;
         const bool cached = remember && t.memo.size() == size;
         if (remember && !cached)
             t.memo.resize(size);
         unsigned start = 0;
         for (unsigned j = 0; j < v.mip_count; j++) {
+            if (auto* from = current(v, j)) {
+                from->transition(device, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                t.transition(device, D3D12_RESOURCE_STATE_COPY_DEST);
+                D3D12_TEXTURE_COPY_LOCATION source{}, target{};
+                source.pResource = from->res.Get();
+                target.pResource = t.res.Get();
+                source.Type = target.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                target.SubresourceIndex = j;
+                device.list->CopyTextureRegion(&target, 0, 0, 0, &source, nullptr);
+                ++links;
+                continue;
+            }
             const auto* data = v.base + v.offset[j];
             unsigned rowSize = std::max(1u, v.width >> j) * bpp(v.format);
             unsigned height = std::max(1u, v.height >> j);
@@ -415,8 +472,8 @@ struct GPU {
             throw std::runtime_error("invalid batch");
         ++cycle;
         offset = 0;
-        // Pool reuse is safe only after the last queue fence. No cross-frame
-        // content reuse; a texture with the same address may have been recycled.
+        // Entries are reused only after a fence and an exact texel comparison.
+        // Virtual addresses alone do not identify an allocation.
         size_t usedBytes = 0;
         for (auto& p : pool)
             usedBytes += p.bytes + p.memo.size();
@@ -426,85 +483,119 @@ struct GPU {
             };
             pool.erase(std::remove_if(pool.begin(), pool.end(), keep), pool.end());
         }
-        const auto& t = draws.front().meta;
-        const auto w = t.width, h = t.height;
-        bounds(draws);
         std::vector<Seen> cache;
-        auto& dst = obtain(w, h, t.format, 1, true);
+        resident.clear();
+        returns.clear();
+        outOffset = 0;
+        totalRead = 0;
         device.begin(pipeline(draws.front()));
         auto* list = device.list.Get();
         ID3D12DescriptorHeap* heaps[] = {views.h.Get(), samplers.h.Get()};
         list->SetDescriptorHeaps(2, heaps);
         list->SetGraphicsRootSignature(root.Get());
-        device.gpu->CreateRenderTargetView(dst.res.Get(), nullptr, rtv.cpu(0));
-        auto cpu = rtv.cpu(0);
-        // Unmodified pixels, including outside a scissor, come from this pass's
-        // actual target. Only skip the upload for an exact full-target clear.
-        bool cleared = t.attachment_first && t.load_op == 1 && !t.area[0] && !t.area[1] &&
-                       t.area[2] == w && t.area[3] == h;
-        if (!cleared)
-            target_in(dst, t);
-        dst.transition(device, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        if (cleared)
-            list->ClearRenderTargetView(cpu, t.clear_value, 0, nullptr);
-        unsigned off = 0;
-        for (const Draw& draw : draws) {
-            const auto& s = draw.meta;
-            if (s.target != t.target || s.format != t.format || s.width != w || s.height != h)
-                throw std::runtime_error("batch target changed");
-            Image* snapshot = nullptr;
-            if (draw.linked || draw.material.previous) {
-                snapshot = &obtain(w, h, t.format, 1);
-                dst.transition(device, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                snapshot->transition(device, D3D12_RESOURCE_STATE_COPY_DEST);
-                list->CopyResource(snapshot->res.Get(), dst.res.Get());
-                snapshot->transition(device, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-                dst.transition(device, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        for (size_t first = 0; first < draws.size();) {
+            size_t end = first + 1;
+            const auto& t = draws[first].meta;
+            while (end < draws.size() && same(t, draws[end].meta))
+                ++end;
+            const auto w = t.width, h = t.height;
+            bounds(draws, first, end);
+            const bool hasReader = consumed(t, draws, end);
+            if (hasReader) {
+                left = top = 0;
+                right = w;
+                bottom = h;
+                row = align(w * 4, 256);
             }
-            for (unsigned j = 0; j < bindings; j++) {
-                const auto& im = draw.material.textures[j];
-                if (j == 7) {
-                    descriptor(off + j, draw.material.previous ? snapshot : nullptr, md_image{});
-                    continue;
+            auto& dst = obtain(w, h, t.format, 1, true);
+            auto cpu = rtv.cpu(unsigned(returns.size()));
+            device.gpu->CreateRenderTargetView(dst.res.Get(), nullptr, cpu);
+            // Unmodified pixels, including outside a scissor, come from this pass's
+            // actual target. Only skip the upload for an exact full-target clear.
+            bool cleared = t.attachment_first && t.load_op == 1 && !t.area[0] && !t.area[1] &&
+                           t.area[2] == w && t.area[3] == h;
+            if (!cleared) {
+                auto src = t;
+                if (!draws[first].prior.empty()) {
+                    src.target = const_cast<uint8_t*>(draws[first].prior.data());
+                    src.pitch = 4 * src.width;
                 }
-                Image* obj = !im.base ? nullptr : im.base == s.target ? snapshot : &source(im, cache);
-                descriptor(off + j, obj, im);
+                target_in(dst, src);
             }
-            list->SetPipelineState(pipeline(draw).Get());
-            list->SetGraphicsRootConstantBufferView(
-                0, bytes(draw.material.constants[0], draw.vs->extent * 16));
-            list->SetGraphicsRootConstantBufferView(
-                1, bytes(draw.material.constants[1], draw.ps->extent * 16));
-            list->SetGraphicsRootShaderResourceView(
-                2, bytes(draw.vertices.data(), draw.vertices.size() * sizeof(float)));
-            list->SetGraphicsRootDescriptorTable(3, views.gpu(off));
-            list->SetGraphicsRootDescriptorTable(4, samplers.gpu(off));
-            const float sy = std::fabs(s.scale[1]);
-            D3D12_VIEWPORT vp{
-                s.translate[0] - s.scale[0], s.translate[1] - sy, s.scale[0] * 2, sy * 2, 0, 1};
-            D3D12_RECT rect{LONG(s.left), LONG(s.top), LONG(s.right), LONG(s.bottom)};
-            list->RSSetViewports(1, &vp);
-            list->RSSetScissorRects(1, &rect);
-            list->OMSetRenderTargets(1, &cpu, FALSE, nullptr);
-            list->IASetPrimitiveTopology(s.primitive == 4 ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
-                                                          : D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-            list->DrawInstanced(s.count, 1, 0, 0);
-            off += bindings;
+            dst.transition(device, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            if (cleared)
+                list->ClearRenderTargetView(cpu, t.clear_value, 0, nullptr);
+            unsigned off = unsigned(first) * bindings;
+            for (size_t index = first; index < end; index++) {
+                const Draw& draw = draws[index];
+                const auto& s = draw.meta;
+                if (s.target != t.target || s.format != t.format || s.width != w || s.height != h)
+                    throw std::runtime_error("batch target changed");
+                Image* snapshot = nullptr;
+                if (draw.linked || draw.material.previous) {
+                    snapshot = &obtain(w, h, t.format, 1);
+                    dst.transition(device, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    snapshot->transition(device, D3D12_RESOURCE_STATE_COPY_DEST);
+                    list->CopyResource(snapshot->res.Get(), dst.res.Get());
+                    snapshot->transition(device, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                    dst.transition(device, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                }
+                for (unsigned j = 0; j < bindings; j++) {
+                    const auto& im = draw.material.textures[j];
+                    if (j == 7) {
+                        descriptor(off + j, draw.material.previous ? snapshot : nullptr, md_image{});
+                        continue;
+                    }
+                    Image* obj = !im.base ? nullptr : im.base == s.target ? snapshot : &source(im, cache);
+                    descriptor(off + j, obj, im);
+                }
+                list->SetPipelineState(pipeline(draw).Get());
+                list->SetGraphicsRootConstantBufferView(
+                    0, bytes(draw.material.constants[0], draw.vs->extent * 16));
+                list->SetGraphicsRootConstantBufferView(
+                    1, bytes(draw.material.constants[1], draw.ps->extent * 16));
+                list->SetGraphicsRootShaderResourceView(
+                    2, bytes(draw.vertices.data(), draw.vertices.size() * sizeof(float)));
+                list->SetGraphicsRootDescriptorTable(3, views.gpu(off));
+                list->SetGraphicsRootDescriptorTable(4, samplers.gpu(off));
+                const float sy = std::fabs(s.scale[1]);
+                D3D12_VIEWPORT vp{
+                    s.translate[0] - s.scale[0], s.translate[1] - sy, s.scale[0] * 2, sy * 2, 0, 1};
+                D3D12_RECT rect{LONG(s.left), LONG(s.top), LONG(s.right), LONG(s.bottom)};
+                list->RSSetViewports(1, &vp);
+                list->RSSetScissorRects(1, &rect);
+                list->OMSetRenderTargets(1, &cpu, FALSE, nullptr);
+                list->IASetPrimitiveTopology(s.primitive == 4 ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+                                                              : D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+                list->DrawInstanced(s.count, 1, 0, 0);
+                off += bindings;
+            }
+            dst.transition(device, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            const auto bytes = transferred();
+            if (outOffset + bytes > readCap)
+                throw std::runtime_error("readback bounds");
+            target_out(dst);
+            if (hasReader)
+                resident.emplace_back(described(t), &dst);
+            returns.push_back({t.target + size_t(top) * t.pitch + 4 * left, t.pitch, row,
+                               (right - left) * 4, bottom - top, outOffset});
+            outOffset += align(unsigned(bytes), 512);
+            totalRead += bytes;
+            first = end;
         }
-        dst.transition(device, D3D12_RESOURCE_STATE_COPY_SOURCE);
-        target_out(dst);
         submitted = true;
         device.commit();
         submitted = false;
     }
-    void write(const md_input& m) {
-        auto* dst = m.target + size_t(top) * m.pitch + 4 * left;
-        const auto width = 4 * (right - left);
-        if (row == m.pitch && row == width)
-            memcpy(dst, readback.base, transferred());
-        else
-            for (unsigned y = top; y < bottom; y++)
-                memcpy(dst + size_t(y - top) * m.pitch, result(y), width);
+    void write() {
+        for (auto& out : returns) {
+            const auto* src = readback.base + out.offset;
+            if (out.rowPitch == out.pitch && out.rowPitch == out.width)
+                memcpy(out.dst, src, size_t(out.width) * out.height);
+            else
+                for (unsigned y = 0; y < out.height; y++)
+                    memcpy(out.dst + size_t(y) * out.pitch, src + size_t(y) * out.rowPitch, out.width);
+        }
     }
 };
 } // namespace wsm

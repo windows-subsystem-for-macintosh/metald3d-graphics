@@ -603,6 +603,55 @@ class Compiler:
         except (IndexError, KeyError, TypeError, RecursionError, OverflowError) as err:
             raise Refusal("unsupported SSA layout") from err
 
+    def transform(self):
+        """Optional proof of a four-row affine-in-attributes position expression.
+        The actual vertex program still runs on the GPU. This only bounds transfers.
+        """
+        positions = [
+            q
+            for q in self.events
+            if q[0] == "store" and self.v[q[1][0][0]].args[0] == "VARYING_SLOT_POS"
+        ]
+        require(len(positions) == 1 and not any(t[0] == "if" for t in self.events), "complex transform")
+
+        def coeff(ref, index=0):
+            i, ch = ref
+            v = self.v[i]
+            n = index if ch is None and v.lanes > 1 else (ch or 0)
+            require(n < v.lanes and v.bits == 32, "non-float")
+            if v.op in ("@load_ubo", "@load_global") and i in self.binding.loads:
+                return "scale", self.binding.loads[i] * 4 + n
+            if v.op == "@load_deref":
+                var = self.v[v.src[0][0]]
+                if var.op == "deref_var" and str(var.args[0]).startswith("VERT_ATTRIB_GENERIC"):
+                    return "attribute", int(var.args[0][19:]) * 4 + n
+            raise Refusal("non-affine coefficient")
+
+        def terms(ref, component=0, depth=0):
+            require(depth < 9, "transform depth")
+            i, ch = ref
+            v = self.v[i]
+            lane = component if ch is None and v.lanes > 1 else (ch or 0)
+            require(lane < v.lanes and v.bits == 32, "transform type")
+            if v.op == "vec4":
+                return terms(v.src[lane], 0, depth + 1)
+            if v.op == "fadd":
+                return terms(v.src[0], lane, depth + 1) + terms(v.src[1], lane, depth + 1)
+            if v.op == "fmul":
+                a, b = sorted([coeff(v.src[0], lane), coeff(v.src[1], lane)])
+                require(a[0] == "attribute" and b[0] == "scale", "nonlinear")
+                return [(a[1], b[1])]
+            tag, x = coeff(ref, lane)
+            return [(x, 512) if tag == "attribute" else (16, x)]
+
+        ops = []
+        for j in range(4):
+            row = terms(positions[0][1][1], j)
+            require(1 <= len(row) <= 5, "transform length")
+            for attr, constant in row:
+                ops.append((30, j, attr, constant))
+        return ops
+
     def _emit(self):
         for event in self.events:
             if event[0] == "store":
@@ -666,6 +715,13 @@ class Compiler:
                 code.append(f"Texture2D<float4> t{t}:register(t{t}); SamplerState s{t}:register(s{t});")
             code.append("float4 main(Link pin):SV_Target0{float4 result=0;")
         hlsl = "\n".join(code + declarations + self.body + ["return result;", "}", ""])
+        if self.vs:
+            try:
+                proof = self.transform()
+                if len(self.binding.code) + len(proof) <= 4096:
+                    self.binding.code.extend(proof)
+            except Refusal:
+                pass
         return hlsl, self.binding.blob(self.vs, self.attr, self.flags)
 
 

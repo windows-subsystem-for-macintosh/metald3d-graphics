@@ -12,10 +12,11 @@ struct Draw {
     md_input meta{};
     Material material{};
     std::vector<float> vertices;
+    std::vector<uint8_t> prior;
     const Program *vs = nullptr, *ps = nullptr;
     uint64_t bytes = 0;
     std::string pair;
-    bool linked = false;
+    bool linked = false, dynamic = false;
 };
 // Resolution uses a detached snapshot of the current bind values. Lifetime of source
 // texture memory is limited to the next ordering point on the same queue.

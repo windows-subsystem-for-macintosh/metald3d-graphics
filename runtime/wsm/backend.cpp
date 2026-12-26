@@ -4,6 +4,7 @@
 // after successful admission. A post-submit error is fatal, never a rerun.
 #include "gpu.hpp"
 #include "adaptive.hpp"
+#include "memo.hpp"
 #include <fcntl.h>
 #include <sstream>
 #include <unordered_set>
@@ -30,10 +31,14 @@ struct Run {
     std::map<int, unsigned> misses;
     unsigned total = 0, accepted = 0, submitted = 0, comparisons = 0, batches = 0, errors = 0,
              reported = 0;
-    uint64_t vertices = 0, covered = 0, uploads = 0, readback = 0;
+    uint64_t vertices = 0, uploads = 0, readback = 0;
     double time = 0, sync = 0;
-    bool disabled = false;
-    size_t planned = 0;
+    Schedule scheduler;
+    LayerCache memo;
+    unsigned cached = 0, cacheBatches = 0;
+    bool memoize = false;
+    bool multiple = false;
+    unsigned segments = 0;
     std::string path;
     Programs programs;
     std::unique_ptr<GPU> driver;
@@ -46,11 +51,24 @@ struct Run {
         : rev(n), path("/opt/wsm/md/r" + std::to_string(n)), programs(path + "/shaders") {
         std::ifstream f(path + "/mode.txt");
         if (!(f >> mode >> samples >> minPixels >> maxBatch) ||
-            (mode != "verify" && mode != "active" && mode != "adaptive") || !maxBatch ||
-            maxBatch > batchLimit || (mode == "verify" && !samples))
+            (mode != "audit" && mode != "verify" && mode != "active" && mode != "adaptive") ||
+            !maxBatch || maxBatch > batchLimit || (mode == "verify" && !samples))
             throw std::runtime_error("invalid control");
         std::string k;
         while (f >> k) {
+            if (k == "memo") {
+                memoize = true;
+                continue;
+            }
+            if (k == "segments") {
+                multiple = true;
+                continue;
+            }
+            if (k == "resident") {
+                multiple = true;
+                scheduler.resident = true;
+                continue;
+            }
             auto delim = k.find('/');
             auto start = k.substr(0, delim);
             if (start.size() != 25 || start[12] != ':' ||
@@ -92,15 +110,18 @@ struct Run {
             causes += " " + std::to_string(k) + ":" + std::to_string(n);
         fprintf(
             stderr,
-            "md3d stat rev=%u mode=%s draws=%u admitted=%u taken=%u verified=%u batches=%u verts=%llu "
+            "md3d stat rev=%u mode=%s draws=%u admitted=%u taken=%u verified=%u batches=%u surfaces=%u "
+            "verts=%llu "
             "submits=%llu ticks=%llu hz=%llu gpu=%.4f wall=%.4f wait=%.4f up=%llu down=%llu reused=%llu "
-            "refresh=%llu promotions=%u auto_draws=%u rejected=%u errors=%u fallback%s\n",
-            rev, mode.c_str(), total, accepted, submitted, comparisons, batches,
+            "refresh=%llu links=%llu trimmed=%llu cached=%u cache_batches=%u promotions=%u auto_draws=%u "
+            "rejected=%u errors=%u fallback%s\n",
+            rev, mode.c_str(), total, accepted, submitted, comparisons, batches, segments,
             (unsigned long long)vertices, (unsigned long long)d.serial, (unsigned long long)d.totalTicks,
             (unsigned long long)d.frequency, 1000. * d.totalTicks / d.frequency, time, sync,
             (unsigned long long)uploads, (unsigned long long)readback, (unsigned long long)driver->reused,
-            (unsigned long long)driver->refresh, promotions, dynamicTaken, rejected, errors,
-            causes.c_str());
+            (unsigned long long)driver->refresh, (unsigned long long)driver->links,
+            (unsigned long long)driver->trimmed, cached, cacheBatches, promotions, dynamicTaken, rejected,
+            errors, causes.c_str());
         std::string path = "/tmp/wsm15panel/metal-state.json";
         auto temp = path + "." + std::to_string(getpid()) + ".part";
         int fd = open(temp.c_str(), O_WRONLY | O_NOFOLLOW | O_CLOEXEC | O_CREAT | O_EXCL, 0600);
@@ -108,9 +129,9 @@ struct Run {
             char buf[720];
             int len = snprintf(
                 buf, sizeof buf,
-                R"({"mode":"%s","revision":%u,"opportunities":%u,"taken":%u,"software":%u,"checks":%u,"learned":%u,"dynamic":%u,"submits":%llu,"ticks":%llu,"frequency":%llu,"errors":%u})",
-                mode.c_str(), rev, total, submitted, total - submitted, comparisons, promotions,
-                dynamicTaken, (unsigned long long)d.serial, (unsigned long long)d.totalTicks,
+                R"({"mode":"%s","revision":%u,"opportunities":%u,"taken":%u,"software":%u,"memo":%u,"checks":%u,"learned":%u,"dynamic":%u,"submits":%llu,"ticks":%llu,"frequency":%llu,"errors":%u})",
+                mode.c_str(), rev, total, submitted, total - submitted - cached, cached, comparisons,
+                promotions, dynamicTaken, (unsigned long long)d.serial, (unsigned long long)d.totalTicks,
                 (unsigned long long)d.frequency, errors);
             const bool ok = len > 0 && len < int(sizeof buf) && write(fd, buf, size_t(len)) == len;
             close(fd);
@@ -118,35 +139,112 @@ struct Run {
                 unlink(temp.c_str());
         }
     }
+    void inspect_results() {
+        // MD_AFTER has already completed the real CPU draws on this thread.
+        size_t at = 0;
+        for (auto& out : driver->returns) {
+            const auto& d = batch.at(at);
+            const auto& s = d.meta;
+            size_t first = at;
+            while (at < batch.size() && same(s, batch[at].meta))
+                ++at;
+            if (d.prior.empty())
+                throw std::runtime_error("missing check input");
+            size_t delta = out.dst - s.target;
+            unsigned left = unsigned(delta % s.pitch), top = unsigned(delta / s.pitch);
+            if (left + out.width > 4 * s.width || top + out.height > s.height)
+                throw std::runtime_error("comparison bounds");
+            uint64_t sum = 0, changed = 0, high = 0, affected = 0, maxDelta = 0;
+            for (unsigned y = 0; y < s.height; y++) {
+                const auto* cpu = s.target + size_t(y) * s.pitch;
+                const auto* prior = d.prior.data() + size_t(y) * 4 * s.width;
+                bool in = y >= top && y < top + out.height;
+                for (unsigned x = 0; x < s.width * 4; x += 4) {
+                    const uint8_t* gpu = (in && x >= left && x < left + out.width)
+                                             ? driver->readback.base + out.offset +
+                                                   size_t(y - top) * out.rowPitch + (x - left)
+                                             : prior + x;
+                    unsigned worst = 0;
+                    for (unsigned k = 0; k < 4; k++) {
+                        unsigned v = unsigned(std::abs(int(cpu[x + k]) - int(gpu[k])));
+                        sum += v;
+                        worst = std::max(worst, v);
+                    }
+                    maxDelta = std::max(maxDelta, uint64_t(worst));
+                    changed += worst > 0;
+                    high += worst > 8;
+                    affected += memcmp(prior + x, cpu + x, 4) != 0;
+                }
+            }
+            ++comparisons;
+            if (comparisons < 450 || (high > 0 && maxDelta > 16))
+                fprintf(stderr,
+                        "md3d audit rev=%u submission=%u segments=%zu id=%s size=%ux%u draws=%zu "
+                        "affected=%llu diff=%llu gt8=%llu max=%llu mae=%.7f\n",
+                        rev, batches, driver->returns.size(), d.pair.c_str(), s.width, s.height,
+                        at - first, (unsigned long long)affected, (unsigned long long)changed,
+                        (unsigned long long)high, (unsigned long long)maxDelta,
+                        sum / (4. * s.width * s.height));
+        }
+        if (at != batch.size())
+            throw std::runtime_error("omitted segment");
+    }
     void submit() {
         if (batch.empty())
             return;
         auto begin = Clock::now();
         const auto& i = batch.front().meta;
+        bool memoAllowed = memoize && (mode == "active" || mode == "adaptive") && !comparing;
+        // A learned program has a periodic requalification schedule. Keep it
+        // on that path rather than looking up an identical layer.
+        if (memoAllowed)
+            for (const auto& d : batch)
+                if (d.dynamic) {
+                    memoAllowed = false;
+                    break;
+                }
+        if (memoAllowed && memo.reuse(batch)) {
+            cached += batch.size();
+            cacheBatches++;
+            batch.clear();
+            scheduler.reset();
+            time += elapsed(begin);
+            return;
+        }
         auto startTick = driver->device.totalTicks;
         driver->render(batch);
         lastGpu = (driver->device.totalTicks - startTick) * 1000. / driver->device.frequency;
         ++batches;
+        segments += unsigned(driver->returns.size());
         for (const auto& d : batch) {
             vertices += d.meta.count;
         }
         uploads += driver->offset;
-        readback += driver->transferred();
-        if (!comparing) {
-            driver->write(i);
+        readback += driver->totalRead;
+        if (mode == "audit") {
+            inspect_results();
+            batch.clear();
+            scheduler.reset();
+        } else if (!comparing) {
+            driver->write();
+            if (memoAllowed)
+                memo.remember(i);
             if (batches <= 15)
                 fprintf(stderr,
                         "md3d batch rev=%u id=%s draws=%zu target=%ux%u clip=%u,%u,%u,%u load=%u up=%zu "
                         "down=%zu ticks=%llu wall=%.4f\n",
                         rev, batch[0].pair.c_str(), batch.size(), i.width, i.height, driver->left,
                         driver->top, driver->right, driver->bottom, i.load_op, driver->offset,
-                        driver->transferred(),
-                        (unsigned long long)(driver->device.totalTicks - startTick), elapsed(begin));
-            for (const auto& d : batch)
+                        driver->totalRead, (unsigned long long)(driver->device.totalTicks - startTick),
+                        elapsed(begin));
+            for (const auto& d : batch) {
                 hardware[d.pair]++;
+                if (d.dynamic)
+                    ++dynamicTaken;
+            }
             submitted += batch.size();
             batch.clear();
-            planned = 0;
+            scheduler.reset();
         }
         lastWall = elapsed(begin);
         time += lastWall;
@@ -209,7 +307,7 @@ struct Run {
         comparing = false;
         trial = nullptr;
         batch.clear();
-        planned = 0;
+        scheduler.reset();
     }
     int fallback(int rc) {
         ++misses[rc];
@@ -219,6 +317,8 @@ struct Run {
     }
     int draw(const md_input& m) {
         ++total;
+        if (mode == "audit" && samples && comparisons >= samples)
+            return fallback(49);
         if (m.reject)
             return fallback(int(m.reject));
         if (uint64_t(m.width) * m.height < minPixels)
@@ -238,7 +338,7 @@ struct Run {
         } else {
             const auto& rule = it->second;
             if ((m.count < rule.count || (m.right - m.left) * (m.bottom - m.top) < rule.area) &&
-                (batch.empty() || batch.front().meta.target != m.target))
+                (batch.empty() || !same(m, batch.back().meta)))
                 return fallback(44);
         }
         if (shadow && !batch.empty())
@@ -248,11 +348,9 @@ struct Run {
                              : pair;
         if (mode == "verify" && visits[shape] >= samples)
             return fallback(42);
-        if (!batch.empty() &&
-            (batch.front().meta.target != m.target || batch.front().meta.width != m.width ||
-             batch.front().meta.height != m.height || batch.size() >= maxBatch))
+        if (!batch.empty() && (batch.size() >= maxBatch || (!same(m, batch.back().meta) && !multiple)))
             submit();
-        if (batch.empty()) {
+        if (batch.empty() || (multiple && (!same(m, batch.back().meta) || m.attachment_first))) {
             const auto now = Clock::now();
             m.sync(m.context);
             sync += elapsed(now);
@@ -266,8 +364,15 @@ struct Run {
             return fallback(rc);
         if ((candidate || !shadow) && (d.material.previous || d.linked))
             return fallback(43);
-        if (planned + d.bytes + size_t(align(m.width * 4, 256)) * m.height > uploadCap)
+        bool another = batch.empty() || !same(m, batch.back().meta);
+        if (!batch.empty() &&
+            (scheduler.dependent(d, another) || !scheduler.fits(d, another, uploadCap, readCap) ||
+             (m.attachment_first && m.load_op == 1 && !another))) {
             submit();
+            another = true;
+        }
+        if (!scheduler.fits(d, another, uploadCap, readCap))
+            return fallback(46);
         try {
             driver->pipeline(d);
         } catch (const std::exception& err) {
@@ -276,6 +381,12 @@ struct Run {
             if (!misses[45])
                 fprintf(stderr, "md3d declined=%s reason=%s\n", pair.c_str(), err.what());
             return fallback(45);
+        }
+        if (mode == "audit" && another) {
+            d.prior.resize(size_t(m.width) * m.height * 4);
+            for (unsigned y = 0; y < m.height; y++)
+                memcpy(d.prior.data() + size_t(y) * m.width * 4, m.target + size_t(y) * m.pitch,
+                       m.width * 4);
         }
         ++accepted;
         if (candidate)
@@ -290,18 +401,20 @@ struct Run {
                        m.width * 4);
         }
         if (!shadow && candidate)
-            ++dynamicTaken;
-        if (!shadow && !hardware.count(pair) && !visits["hardware-" + pair]++)
+            d.dynamic = true;
+        if (mode != "audit" && !shadow && !hardware.count(pair) && !visits["hardware-" + pair]++)
             fprintf(stderr, "md3d select rev=%u id=%s size=%ux%u tex=%ux%u vertices=%u\n", rev,
                     pair.c_str(), m.width, m.height, d.material.textures[0].width,
                     d.material.textures[0].height, m.count);
-        planned += d.bytes;
+        scheduler.add(d, another);
         batch.push_back(std::move(d));
         if (shadow) {
             submit();
             cpuStart = Clock::now();
             return MD_COMPARE;
         }
+        if (mode == "audit")
+            return MD_COMPARE;
         if (maxBatch == 1)
             submit();
         return MD_TAKEN;
@@ -328,13 +441,15 @@ extern "C" int metald3d_step(md_event event, const md_input* m) {
                 throw std::runtime_error("invalid ABI");
             if (!run)
                 run = new Run(m->revision);
-            return MD_TAKEN;
+            return run->multiple ? MD_SEGMENTED : MD_TAKEN;
         }
         if (!run)
             return MD_FALLBACK;
+        if (event == MD_READ_GUARD || event == MD_CLEAR_GUARD)
+            return run->scheduler.hazard(ByteRange(m->target, m->width), event == MD_CLEAR_GUARD);
         if (event == MD_DRAW)
             return run->draw(*m);
-        if (event == MD_AFTER)
+        if (event == MD_AFTER && run->mode != "audit")
             run->compare();
         if (event == MD_FLUSH || event == MD_END)
             run->submit();

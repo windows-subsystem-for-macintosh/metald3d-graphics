@@ -93,6 +93,36 @@ class CompileTest(unittest.TestCase):
         with self.assertRaises(Refusal):
             Compiler("")
 
+    def test_projection_metadata(self):
+        text, plan = Compiler(VS).lower()
+        tail = list(struct.iter_unpack("<4I", plan[32:]))
+        self.assertEqual(tail, [(30, k, k, 512) for k in range(4)])
+        self.assertIn("vb.Load4", text)
+        self.assertIn("result.pos", text)
+
+    def test_schedule(self):
+        cxx = shutil.which(os.getenv("CXX", "c++"))
+        if not cxx or os.name == "nt":
+            self.skipTest("native C++17 compiler required")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "scheduling"
+            subprocess.run(
+                [
+                    cxx,
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-std=c++17",
+                    "-O2",
+                    str(ROOT / "tests/scheduling.cpp"),
+                    "-o",
+                    str(exe),
+                ],
+                check=True,
+                timeout=50,
+            )
+            subprocess.run([str(exe)], check=True, timeout=10)
+
     def test_native_program(self):
         cxx = shutil.which(os.getenv("CXX", "c++"))
         if not cxx or os.name == "nt":

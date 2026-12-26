@@ -69,7 +69,7 @@ def overlay(root):
     point = "   lvp_execute_cmd_buffer(&cmd_buffer->vk.cmd_queue.cmds, state, device->print_cmds);"
     text = once(text, point, "   md_begin_buffer();\n" + point + "\n   md_event(MD_END);")
     point = "   LIST_FOR_EACH_ENTRY(cmd, cmds, cmd_link) {"
-    text = once(text, point, point + "\n      md_before(cmd->type);")
+    text = once(text, point, point + "\n      md_before(state,cmd);")
     new["lvp_execute.c"] = text
     for name, data in new.items():
         p = lvp / name

@@ -26,11 +26,14 @@ The old D3D12 display converter only changes pixels *after* drawing. For measure
 - [The Mesa overlay](../tools/mesa_overlay.py) checks upstream hashes and inserts strictly scoped calls for direct and indexed draws on the execution thread, where descriptors and push constants are current. It also initializes Mesa's linked headless WSI on a build without X11. No system driver modification, adapter spoofing, guest binary patch, or change to the upstream Metal compiler is needed.
 - [The compiler](../src/metald3d/wsm/compile.py) translates a bounded, scalarized SSA dialect, including vector assembly, half round trips, uniform branches, texture operations and some vertex-local arrays. A separate bounded program resolves uniform buffer offsets and texture/sampler tokens. The D3D12 shaders never dereference process addresses.
 - [The in-process adapter](../runtime/wsm/md_draw.inc) resolves ranges against active buffer-device-address registrations and the draw's descriptor types. It widens valid vertex attributes to float4 and expands indices, preserving shader-side transformations. The MetalD3D queue uses copies of that data, not guest GPU pointers.
-- The [renderer](../runtime/wsm/backend.cpp) admits a consecutive run for the same target. It drains before non-whitelisted commands, a different attachment or a software draw. It uses a private target, an explicit upload heap, barriers, query timestamps, readback, and a fence. It copies only the bounding union of scissors back into guest-owned storage. Large input textures may stay resident; a previous address alone is never sufficient for a cache hit, all visible bytes of every used mip must also match.
+- The [renderer](../runtime/wsm/backend.cpp) groups consecutive draws on a target. With [segmented scheduling](../runtime/wsm/scheduling.hpp), several single-output passes may share one submission and fence. This is not simultaneous MRT. Reads, clears, target changes and sampled mip levels are checked against byte intervals for queued work. A fully matched producer mip (address, geometry, pitch and format) can feed a later consumer using a GPU copy. Unsupported hazards, resource limits, unrecognized commands and software draws drain pending work.
+- The [D3D12 queue](../runtime/wsm/gpu.hpp) uses explicit upload, barriers, timestamp queries and readback. The transfer area is the union of scissors, optionally tightened by a [guarded projection](../runtime/wsm/transfer.hpp) for recognized position transforms. Ambiguous geometry, invalid coefficients or nonpositive homogeneous bounds fall back to the scissor. Retained large input textures require an exact comparison of every used mip, not merely address reuse.
+- [Small layer reuse](../runtime/wsm/memo.hpp) only considers retired GPU results for independent static draws. The key includes initial target contents, programs, pipeline state, vertices, constants, texture metadata and texels. It is compared byte for byte. Queries, dynamic programs, dependent batches and shadow tests bypass it. This in-memory LRU has a 32 MiB payload budget and at most 192 entries. Results are never persisted.
 - Static qualification is installation-specific. A pair must be present in the trusted cache. Programs are retrieved with their complete optimized-IR digest, not by entry name. A policy prefix may only refer to a unique local key. Thresholds limit when a batch starts, not the number of compatible draws it can absorb. Unsupported operations run on the original backend. A failure after an ambiguous submission stops the queue rather than replaying it on the CPU.
 - Adaptive mode uses a scoped local [worker](../tools/live_worker.py). Unknown shader pairs run on the CPU while the worker compiles new variants on the same MateBook via Microsoft ARM64 DXC. The worker reads only generated compiler IR for bounded, validated requests and publishes a ready marker last. No guest application paths, keys, source archives or images are sent to a network compiler.
 - New dynamic states initially run both paths. The CPU image stays authoritative. The default gate requires four reference comparisons, a minimum of two nonempty results, and a maximum difference of 2 per 8-bit channel. Flat/no-op tests alone never qualify. Once enabled, the queue periodically rechecks the result. A check is a sample, not a mathematical proof of equivalence for every input. Static programs with hardware anisotropic filtering were evaluated separately and can differ by more than two levels.
-- The viewer uses cumulative successful draw counts in the test session. Its frame number, its current frame rate and the GPU command count are not interchangeable. An idle desktop is intentionally not refreshed continuously.
+- An optional [64 MiB per-user program cache](../src/metald3d/wsm/cache.py) stores DXIL and binding plans under the WSM host's private metald3d-cache directory. Keys include worker/compiler source, guest image and volume identity, stage and full IR hash. The store checks owner, permissions, file type, size, checksum and binding header. It does not remember admissions. Every new session checks the learned states again, then rechecks every 256th candidate draw. Live IR in adaptive mode uses a 64 MiB container tmpfs, not the Git tree.
+- In the viewer's /api/status, metal.opportunities = taken + memo + software. **taken** counts D3D12 draws whose pixels went into the guest target. **memo** counts reuse, not new GPU draws. **software** includes reference draws; **dynamic** is a subset of taken. **checks** and **submits** measure comparisons and queue submissions respectively, not frames. A single submission may cover many draws. The viewer frame sequence changes only when there is a new picture; idle systems need not repaint.
 
 ## Run on the prepared WSM installation
 
@@ -39,12 +42,18 @@ Use WSM-MetalD3D.cmd in the parent WSM tree and keep that terminal open. The loo
 | Option | Meaning |
 | --- | --- |
 | --check | Local patch, shader manifest and package checks. Does not boot. |
+| --preset balanced | Tested local default: eleven calibrated rules, grouped passes, resident producers and exact small-layer reuse. |
+| --preset core | Earlier four-rule policy and single-target backend, for regression checks. |
 | --renderer adaptive | Qualified D3D12 draws plus on-device compilation and reference checks. |
 | --renderer hardware | Only previously qualified programs. No live compiler. |
 | --renderer reference | Unmodified container software driver; compare at the same size and worker count. |
 | --renderer verify | GPU shadow comparisons; software supplies the visible pixels. |
 | --scanout legacy | Full JPEG on CPU; the performance comparison setting. |
 | --scanout adreno | Separate optional post-render color and region conversion; do not attribute this to Metal acceleration. |
+| --demo | Serve three test pages on loopback inside this guest session only. |
+| --renderbox-gpu | Opt in to the guest's experimental RenderBox GPU setting. Not the default; SwiftUI compatibility is not established. |
+
+In guest Safari, use http://127.0.0.1:8787/ for the scroll test, :8788 for a WebGL triangle with center/background readback and :8789 for an animated 24-light fragment shader. Reload an animation to repeat its 12-second run. The page's animation callbacks are **not** displayed FPS. [Standalone examples](../examples/) write to the browser console instead of the local measurement endpoint. A host-only run is not a WSM test.
 
 The standalone ZIP from the initial repository is a replay package, not a WSM system image. A fresh checkout contains **no vendor OS graphics material or machine-generated system shader cache**.
 
@@ -72,7 +81,13 @@ PYTHONPATH=src python3 -m metald3d.wsm.compile /private/ir build/wsm/my-cache
 
 Keep these artifacts private. For adaptive mode the on-device compiler is provisioned from [Microsoft.Direct3D.DXC](https://www.nuget.org/packages/Microsoft.Direct3D.DXC/1.10.2611.19) and verified against exact SHA-256 digests. Use the arm64 dxc.exe, dxcompiler.dll and dxil.dll together with the included notices and licenses. WSM supplies the user-local compiler path to the worker. There is no system registration or resident service.
 
-The local controls JSON has pairs (an array of objects with pair, min_vertices and min_area), compare, min_pixels and max_batch. An empty pairs list is valid for an adaptive-only build. Add a static rule only after hardware comparison. Put each independently qualified VS:PS prefix pair in that file, not in the shader compiler. The cache directory may be empty for learning without any prior qualification.
+Here is a controls JSON for an adaptive-only build without prior qualifications. It is not the locally calibrated preset. An empty cache is valid; the launcher needs a working on-device compiler in this case.
+
+~~~json
+{"schedule":["resident","memo"],"compare":4,"min_pixels":0,"max_batch":96,"pairs":[]}
+~~~
+
+Omitting schedule disables the optional optimizations. Use segments for independent targets, resident for segments plus exact producer links, and memo for static layer reuse. For each independently verified pair add an object with pair (two 12-character lowercase hexadecimal prefixes, VS:PS), min_vertices and min_area. These are admission thresholds, not hard limits on subsequent compatible draws. Keep the rules local. A wider whitelist can be slower when transfer and fence costs dominate.
 
 ~~~sh
 mkdir -p build/wsm

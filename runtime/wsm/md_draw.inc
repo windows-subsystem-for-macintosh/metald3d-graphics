@@ -2,6 +2,7 @@
 // The bridge lives at a real execution point, not in the screen sender. Only
 // private, fenced copies cross to D3D12. Mesa object IDs and addresses stay here.
 #include "md_bridge.h"
+#include "vk_render_pass.h"
 #include "md_profile.inc"
 #include "lp_texture.h"
 #include "lp_texture_handle.h"
@@ -16,12 +17,15 @@ struct md_source {
 static _Thread_local md_step_t md_step;
 static _Thread_local void* md_lib;
 static _Thread_local unsigned md_rev, md_in_pass, md_query_count;
-static _Thread_local bool md_compare, md_live;
+static _Thread_local bool md_compare, md_live, md_multi, md_simple;
+static _Thread_local unsigned md_has_draws;
+static _Thread_local unsigned md_diag;
 
 // The control is a number in a read-only bind owned by WSM, not a path supplied
 // by the guest. Switch at a queue boundary only, with no live GPU work.
 static void md_begin_buffer(void) {
-    md_live = false;
+    md_live = md_multi = md_simple = false;
+    md_has_draws=0;
     md_query_count = 0;
     md_in_pass = 0;
     if (!getenv("METALD3D_ENABLE"))
@@ -47,11 +51,14 @@ static void md_begin_buffer(void) {
             md_step = (md_step_t)dlsym(md_lib, "metald3d_step");
         fprintf(stderr, "md3d revision=%u loaded=%d\n", revision, md_step != NULL);
         md_rev = revision;
+        md_diag=0;
     }
     if (!md_step)
         return;
     struct md_input in = {.abi = MD_ABI, .size = sizeof in, .revision = md_rev};
-    md_live = md_step(MD_BEGIN, &in) == MD_TAKEN;
+    int rc=md_step(MD_BEGIN,&in);
+    md_multi=rc==MD_SEGMENTED;
+    md_live=md_multi || rc==MD_TAKEN;
 }
 
 static void md_event(enum md_event event) {
@@ -59,6 +66,14 @@ static void md_event(enum md_event event) {
         fprintf(stderr, "md3d error=ambiguous_submission\n");
         abort(); // never re-submit or retire a guest fence after an uncertain GPU failure
     }
+}
+// Conservatively stop aggregation on a CPU-accessible alias. A range
+// is a residency check only; the plugin never dereferences this operand.
+static bool md_hazard(enum md_event op,const void *p,uint64_t bytes) {
+    if(!md_multi)return false;
+    if(!p || !bytes || bytes>UINT32_MAX)return true;
+    struct md_input in={.abi=MD_ABI,.size=sizeof in,.target=(uint8_t*)p,.width=(unsigned)bytes};
+    return md_step(op,&in)!=0;
 }
 static void md_sync(void* context) {
     struct md_source* src = context;
@@ -69,6 +84,7 @@ static int md_read(void* context, uint64_t addr, void* out, uint32_t size) {
     struct lvp_device* dev = src->s->device;
     if (!addr || size == 0 || size > 64 || addr > UINTPTR_MAX - size)
         return 0;
+    if(md_hazard(MD_READ_GUARD,(const void*)(uintptr_t)addr,size))return 0;
     // The draw owns the referenced buffers until completion. Validate every range
     // against the active device's BDA registrations, not the process address space.
     if (addr >= src->lo && addr + size <= src->hi) {
@@ -233,7 +249,7 @@ static int md_vertices(void* context, float* dst, uint32_t n, uint32_t count) {
             ib->flags & PIPE_RESOURCE_FLAG_SPARSE || ((uint64_t)draw->start + count) * size > ib->width0)
             return 2;
         ix = llvmpipe_resource(ib)->data;
-        if (!ix)
+        if (!ix || md_hazard(MD_READ_GUARD,ix+draw->start*size,(uint64_t)count*size))
             return 3;
     }
     for (unsigned a = 0; a < n; a++) {
@@ -249,6 +265,7 @@ static int md_vertices(void* context, float* dst, uint32_t n, uint32_t count) {
         const uint8_t* mem = llvmpipe_resource(vbres)->data;
         enum pipe_format fmt = e->src_format;
         unsigned nb = util_format_get_blocksize(fmt);
+        if (md_hazard(MD_READ_GUARD,mem,vbres->width0))return 9;
         if (!mem || !nb || nb > 16 || util_format_is_pure_integer(fmt) ||
             !util_format_unpack_description(fmt)->unpack_rgba)
             return 6;
@@ -273,7 +290,7 @@ static int md_vertices(void* context, float* dst, uint32_t n, uint32_t count) {
 }
 static int md_setup(struct rendering_state* s, struct md_input* i) {
     const struct pipe_surface* p = &s->framebuffer.cbufs[0];
-    if (s->color_att_count != 1 || s->framebuffer.nr_cbufs != 1 || !p->texture || s->ds_imgv ||
+    if ((s->fb_remapped && s->fb_map[0]!=0) || s->color_att_count != 1 || s->framebuffer.nr_cbufs != 1 || !p->texture || s->ds_imgv ||
         s->color_att[0].resolve_imgv || s->color_att[0].read_only || s->forced_sample_count ||
         s->framebuffer.layers != 1 || s->framebuffer.viewmask || s->rast_samples != 1 ||
         p->texture->nr_samples > 1)
@@ -299,7 +316,7 @@ static int md_setup(struct rendering_state* s, struct md_input* i) {
         s->shaders[MESA_SHADER_TESS_EVAL] || !s->shaders[MESA_SHADER_VERTEX] ||
         !s->shaders[MESA_SHADER_FRAGMENT] || s->num_so_targets || s->conditional_rendering.enabled ||
         s->info.instance_count != 1 || s->info.start_instance || i->count == 0 || i->count > 8192 ||
-        s->info.primitive_restart ||
+        (s->info.primitive_restart && s->info.index_size) ||
         (s->info.mode != MESA_PRIM_TRIANGLES && s->info.mode != MESA_PRIM_TRIANGLE_STRIP))
         return 5;
     if (s->num_viewports != 1 || s->num_scissors != 1 || s->rs_state.rasterizer_discard ||
@@ -339,15 +356,84 @@ static int md_setup(struct rendering_state* s, struct md_input* i) {
 
 // Conservatively drain the direct queue before operations that may have side
 // effects. State setters that do not touch resources may stay in a draw run.
-static void md_before(enum vk_cmd_type type) {
+static bool md_simple_pass(struct rendering_state *s,const VkRenderingInfo *r) {
+    if(!r || (r->flags & ~VK_RENDERING_INPUT_ATTACHMENT_NO_CONCURRENT_WRITES_BIT_MESA) || r->pNext || s->poison_mem || s->conditional_rendering.enabled ||
+        r->colorAttachmentCount!=1 || !r->pColorAttachments || r->layerCount!=1 || r->viewMask ||
+        (r->pDepthAttachment && r->pDepthAttachment->imageView) ||
+        (r->pStencilAttachment && r->pStencilAttachment->imageView))return false;
+    const VkRenderingAttachmentInfo *a=r->pColorAttachments;
+    if(a->pNext) {
+        const VkBaseInStructure *ext=a->pNext;
+        if(a->loadOp!=VK_ATTACHMENT_LOAD_OP_CLEAR || ext->pNext ||
+           ext->sType!=VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INITIAL_LAYOUT_INFO_MESA)return false;
+    }
+    if(!a->imageView || a->resolveMode!=VK_RESOLVE_MODE_NONE || a->resolveImageView)return false;
+    const struct lvp_image_view *v=lvp_image_view_from_handle(a->imageView);
+    if(!v || !v->image || v->plane_count!=1 || v->image->plane_count!=1 || v->vk.base_array_layer!=0)return false;
+    struct pipe_resource *p=v->image->planes[0].bo;
+    if(!p || p->nr_samples>1 || p->target!=PIPE_TEXTURE_2D || p->flags&PIPE_RESOURCE_FLAG_SPARSE)return false;
+    if(a->loadOp==VK_ATTACHMENT_LOAD_OP_CLEAR) {
+        const unsigned level=v->vk.base_mip_level;
+        struct llvmpipe_resource *res=llvmpipe_resource(p);
+        if(level>=LP_MAX_TEXTURE_LEVELS || level>p->last_level || res->dt || !res->tex_data)return false;
+        const uint8_t *addr=(const uint8_t*)res->tex_data+res->mip_offsets[level];
+        if(md_hazard(MD_CLEAR_GUARD,addr,(uint64_t)res->row_stride[level]*u_minify(p->height0,level)))return false;
+    }
+    return true;
+}
+static bool md_internal_dependency(const VkDependencyInfo *d) {
+    // No coalescing past ownership transfers, visibility to a host,
+    // or an external synchronization point. Internal load/use remains
+    // ordered by resource barriers and queue order in the D3D list.
+    if(!d || d->pNext || d->bufferMemoryBarrierCount)return false;
+    for(unsigned i=0;i<d->memoryBarrierCount;i++){
+        const VkMemoryBarrier2 *b=d->pMemoryBarriers+i;
+        if(b->pNext || ((b->srcStageMask|b->dstStageMask)&VK_PIPELINE_STAGE_2_HOST_BIT) ||
+           ((b->srcAccessMask|b->dstAccessMask)&(VK_ACCESS_2_HOST_READ_BIT|VK_ACCESS_2_HOST_WRITE_BIT)))return false;
+    }
+    for(unsigned i=0;i<d->imageMemoryBarrierCount;i++){
+        const VkImageMemoryBarrier2 *b=d->pImageMemoryBarriers+i;
+        if(b->pNext || b->srcQueueFamilyIndex!=b->dstQueueFamilyIndex ||
+           ((b->srcStageMask|b->dstStageMask)&VK_PIPELINE_STAGE_2_HOST_BIT) ||
+           ((b->srcAccessMask|b->dstAccessMask)&(VK_ACCESS_2_HOST_READ_BIT|VK_ACCESS_2_HOST_WRITE_BIT)))return false;
+    }
+    return true;
+}
+static void md_before(struct rendering_state *s,const struct vk_cmd_queue_entry *cmd) {
+    const unsigned type=cmd->type;
     if (!md_live)
         return;
+    if(md_multi && md_has_draws && md_diag<120 && getenv("METALD3D_PROFILE")) {
+        const char *name=type<VK_CMD_TYPE_COUNT?vk_cmd_queue_type_names[type]:"custom";
+        if(type==VK_CMD_BEGIN_RENDERING){
+            const VkRenderingInfo *info=cmd->u.begin_rendering.rendering_info;
+            const VkBaseInStructure *next=info->pNext;
+            fprintf(stderr,"md3d path rev=%u step=%u %s ok=%d count=%u flags=%u chain=%d\n",md_rev,md_diag++,name,
+                md_simple_pass(s,info),info->colorAttachmentCount,info->flags,next?(int)next->sType:0);
+        }else if(type==VK_CMD_PIPELINE_BARRIER2) {
+            const VkDependencyInfo *b=cmd->u.pipeline_barrier2.dependency_info;
+            fprintf(stderr,"md3d path rev=%u step=%u %s ok=%d buffers=%u images=%u\n",md_rev,md_diag++,name,md_internal_dependency(b),b->bufferMemoryBarrierCount,b->imageMemoryBarrierCount);
+        }else if(strncmp(name,"VK_CMD_SET_",11) && strncmp(name,"VK_CMD_BIND_",12) && strncmp(name,"VK_CMD_PUSH_",12)){
+            fprintf(stderr,"md3d path rev=%u step=%u %s simple=%d\n",md_rev,md_diag++,name,md_simple);
+        }
+    }
+    if(md_multi && !md_query_count){
+        if(type==VK_CMD_BEGIN_RENDERING){
+            md_simple=md_simple_pass(s,cmd->u.begin_rendering.rendering_info);
+            if(!md_simple)md_event(MD_FLUSH);
+            md_in_pass=1;return;
+        }
+        if(type==VK_CMD_END_RENDERING && md_simple){md_in_pass=0;md_simple=false;return;}
+        if(type==VK_CMD_PIPELINE_BARRIER2 && md_internal_dependency(cmd->u.pipeline_barrier2.dependency_info))return;
+    }
     switch ((unsigned)type) {
     case VK_CMD_DRAW:
     case VK_CMD_DRAW_INDEXED:
     case VK_CMD_BIND_PIPELINE:
     case VK_CMD_SET_SCISSOR:
     case VK_CMD_SET_SCISSOR_WITH_COUNT:
+    case VK_CMD_SET_RENDERING_INPUT_ATTACHMENT_INDICES:
+    case VK_CMD_SET_RENDERING_ATTACHMENT_LOCATIONS:
     case VK_CMD_SET_VIEWPORT:
     case VK_CMD_SET_VIEWPORT_WITH_COUNT:
     case VK_CMD_BIND_DESCRIPTOR_SETS2:
@@ -363,8 +449,44 @@ static void md_before(enum vk_cmd_type type) {
     case VK_CMD_SET_STENCIL_REFERENCE:
     case VK_CMD_SET_DEPTH_BIAS:
         return;
+    case VK_CMD_SET_DEPTH_BOUNDS:
+    case VK_CMD_SET_STENCIL_COMPARE_MASK:
+    case VK_CMD_SET_STENCIL_WRITE_MASK:
+    case VK_CMD_SET_DEPTH_TEST_ENABLE:
+    case VK_CMD_SET_DEPTH_WRITE_ENABLE:
+    case VK_CMD_SET_DEPTH_COMPARE_OP:
+    case VK_CMD_SET_DEPTH_BOUNDS_TEST_ENABLE:
+    case VK_CMD_SET_STENCIL_TEST_ENABLE:
+    case VK_CMD_SET_STENCIL_OP:
+    case VK_CMD_SET_LINE_STIPPLE:
+    case VK_CMD_SET_DEPTH_BIAS_ENABLE:
+    case VK_CMD_SET_LOGIC_OP_EXT:
+    case VK_CMD_SET_PATCH_CONTROL_POINTS_EXT:
+    case VK_CMD_SET_PRIMITIVE_RESTART_ENABLE:
+    case VK_CMD_SET_RASTERIZER_DISCARD_ENABLE:
+    case VK_CMD_SET_COLOR_WRITE_ENABLE_EXT:
+    case VK_CMD_SET_POLYGON_MODE_EXT:
+    case VK_CMD_SET_TESSELLATION_DOMAIN_ORIGIN_EXT:
+    case VK_CMD_SET_DEPTH_CLAMP_ENABLE_EXT:
+    case VK_CMD_SET_DEPTH_CLIP_ENABLE_EXT:
+    case VK_CMD_SET_LOGIC_OP_ENABLE_EXT:
+    case VK_CMD_SET_SAMPLE_MASK_EXT:
+    case VK_CMD_SET_RASTERIZATION_SAMPLES_EXT:
+    case VK_CMD_SET_ALPHA_TO_COVERAGE_ENABLE_EXT:
+    case VK_CMD_SET_ALPHA_TO_ONE_ENABLE_EXT:
+    case VK_CMD_SET_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE_EXT:
+    case VK_CMD_SET_LINE_RASTERIZATION_MODE_EXT:
+    case VK_CMD_SET_LINE_STIPPLE_ENABLE_EXT:
+    case VK_CMD_SET_PROVOKING_VERTEX_MODE_EXT:
+    case VK_CMD_SET_COLOR_WRITE_MASK_EXT:
+    case VK_CMD_SET_ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT:
+    case VK_CMD_SET_VERTEX_INPUT_EXT:
+    case VK_CMD_SET_COLOR_BLEND_ENABLE_EXT:
+    case VK_CMD_SET_COLOR_BLEND_EQUATION_EXT:
+        return;
     default:
         md_event(MD_FLUSH);
+        if(md_in_pass)md_in_pass=2;
     }
     if (type == VK_CMD_BEGIN_QUERY || type == VK_CMD_BEGIN_QUERY_INDEXED_EXT)
         md_query_count++;
@@ -398,6 +520,7 @@ static bool md_draw(struct rendering_state* s, const struct pipe_draw_start_coun
     i.reject = md_in_pass ? md_setup(s, &i) : 8;
     if (md_in_pass)
         md_in_pass = 2;
+    md_has_draws++;
     int rc = md_step(MD_DRAW, &i);
     if (rc == MD_ABORT)
         abort();

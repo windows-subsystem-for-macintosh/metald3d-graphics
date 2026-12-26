@@ -4,9 +4,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-enum md_event { MD_BEGIN = 0, MD_DRAW = 1, MD_AFTER = 2, MD_FLUSH = 3, MD_END = 4, MD_DESTROY = 5 };
-enum md_result { MD_ABORT = -1, MD_FALLBACK = 0, MD_TAKEN = 1, MD_COMPARE = 2 };
-enum md_version { MD_ABI = 0x03050002 };
+enum md_event { MD_BEGIN = 0, MD_DRAW = 1, MD_AFTER = 2, MD_FLUSH = 3, MD_END = 4, MD_DESTROY = 5, MD_READ_GUARD=6, MD_CLEAR_GUARD=7 };
+enum md_result { MD_ABORT = -1, MD_FALLBACK = 0, MD_TAKEN = 1, MD_COMPARE = 2, MD_SEGMENTED=3 };
+enum md_version { MD_ABI = 0x03050003 };
 enum md_filter { MD_POINT = 0, MD_LINEAR = 1 };
 struct md_image {
     const uint8_t* base;

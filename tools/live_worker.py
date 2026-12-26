@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from metald3d.wsm.cache import BinaryCache
 from metald3d.wsm.compile import Compiler, Refusal
 
 DXC = "1.10.2611.19"
@@ -149,6 +150,13 @@ class Worker:
             ),
             "private renderer",
         )
+        # Cache hits omit compilation, but never bypass the fresh on-device
+        # shadow comparisons. This directory is not mounted in the guest.
+        code = Path(__file__).resolve().parents[1] / "src/metald3d/wsm/compile.py"
+        version = hashlib.sha256(Path(__file__).read_bytes() + code.read_bytes()).hexdigest()
+        self.cache = BinaryCache(
+            folder.parent.parent / "metald3d-cache", version + st["image"] + st["volume"]
+        )
         self.seen = set()
 
     def translate(self, rev, vs, ps):
@@ -170,17 +178,29 @@ class Worker:
         missing = [k for k in (vs, ps) if not (bank / (k + ".bind")).is_file()]
         rc = "ok"
         reason = None
+        hits = 0
         start = time.monotonic()
         try:
-            output = sp.check_output(
-                ["docker", "exec", "-i", self.cid, "python3", "-I", "-B", "-", *missing],
-                input=READ.encode(),
-                stderr=sp.DEVNULL,
-                timeout=9,
-            )
-            values = json.loads(output)
-            require(len(values) == len(missing), "IR count")
             produced = []
+            uncached = []
+            for k in missing:
+                record = self.cache.get(k, k == vs)
+                if record is None:
+                    uncached.append(k)
+                else:
+                    produced.append((k, *record))
+            hits = len(produced)
+            values = []
+            missing = uncached
+            if missing:
+                output = sp.check_output(
+                    ["docker", "exec", "-i", self.cid, "python3", "-I", "-B", "-", *missing],
+                    input=READ.encode(),
+                    stderr=sp.DEVNULL,
+                    timeout=9,
+                )
+                values = json.loads(output)
+                require(len(values) == len(missing), "IR count")
             for k, encoded in zip(missing, values):
                 require(isinstance(encoded, str), "IR budget")
                 raw = base64.b64decode(encoded, validate=True)
@@ -190,6 +210,7 @@ class Worker:
                 text, bind = c.lower()
                 require(not c.binding.subpass, "input attachment")
                 binary = run_dxc(self.compiler, text, "vs_6_0" if c.vs else "ps_6_0")
+                self.cache.put(k, k == vs, binary, bind)
                 produced.append((k, binary, bind))
             for k, binary, bind in produced:
                 write_once(bank / (k + ".dxil"), binary)
@@ -225,6 +246,7 @@ class Worker:
             "vs": vs[:12],
             "ps": ps[:12],
             "compiled": len(missing) if rc == "ok" else 0,
+            "cached": hits if rc == "ok" else 0,
             "result": rc,
             "reason": reason,
             "ms": round((time.monotonic() - start) * 1000, 2),

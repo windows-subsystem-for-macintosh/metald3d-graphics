@@ -8,6 +8,10 @@
 
 [实时接入、运行、复现与限制](docs/WSM.md) · [队列实现](runtime/wsm/backend.cpp) · [着色器编译](src/metald3d/wsm/compile.py)
 
+当前 WSM 安装的默认组合是 **balanced + adaptive**。同一次提交可串联多段绘制，并在确认输入完全相同时重用已完成的小图层。查看器里的“已绘制”只统计硬件真实完成并回写的绘制，另计软件和图层复用。默认仍由 CPU 编码传图，以便分辨绘制和显示环节的收益。
+
+在 WSM 根目录运行 `.\WSM-MetalD3D.cmd --demo`，从宿主查看器打开客体 Safari。在 **客体** 访问 http://127.0.0.1:8789/ 即可复测动态光照。也可单独查看三份离线测试页：[滚动](examples/scroll.html) · [三角形与像素读回](examples/triangle.html) · [多光源动画](examples/light-field.html)。仅在宿主浏览这些文件并不能证明 WSM 加速。
+
 ## 独立 AIR 回放（不依赖 Vulkan）
 
 仓库还提供离线翻译器与小型 D3D12 命令回放器。输入为开发者自己的 Metal 测试库；输出为着色器、绑定清单和 GPU 读回结果。尚未替换 macOS 的 Metal.framework、WindowServer 或 WSM 的完整 Reims 渲染器。不能把独立回放速度当作桌面帧率。

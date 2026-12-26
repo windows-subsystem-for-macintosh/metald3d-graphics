@@ -72,7 +72,13 @@ def prepare(adapter, backend, cache, controls, output):
             (shaders / path.name).write_bytes(code)
             (shaders / (path.stem + ".bind")).write_bytes(bind)
         require(len(keys) <= 4096 and len({k[:12] for k in keys}) == len(keys), "ambiguous local keys")
-        rules = []
+        scheduling = controls.get("schedule", [])
+        require(
+            isinstance(scheduling, list)
+            and all(v in ("segments", "resident", "memo") for v in scheduling),
+            "bad scheduling flag",
+        )
+        rules = list(scheduling)
         for row in required:
             pair = row["pair"].split(":")
             require(len(pair) == 2 and all(re.fullmatch("[0-9a-f]{12}", v) for v in pair), "pair ID")
@@ -97,12 +103,12 @@ def prepare(adapter, backend, cache, controls, output):
             for x in stage.rglob("*")
             if x.is_file()
         }
-        doc = {"abi": "WSM25", "count": len(keys), "pairs": len(rules), "sha256": entries}
+        doc = {"abi": "WSM25", "count": len(keys), "pairs": len(required), "sha256": entries}
         (stage / "manifest.json").write_text(json.dumps(doc, sort_keys=True, indent=2) + "\n")
         shutil.copytree(stage, output)
         for rel, h in entries.items():
             require(hashlib.sha256(checked(output / rel)).hexdigest() == h, "post-install mismatch")
-        print("verified", output, "programs", len(keys), "qualified pairs", len(rules))
+        print("verified", output, "programs", len(keys), "qualified pairs", len(required))
         return doc
 
 

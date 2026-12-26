@@ -16,6 +16,7 @@ struct Program {
     uint32_t attrs = 0, extent = 0, flags = 0;
     bool previous = false, valid = false;
     std::vector<Words> code;
+    std::vector<Words> transform;
     Program(const std::string& dir, const std::string& id, bool vs) : key(id) {
         if (id.size() != 64 || id.find_first_not_of("0123456789abcdef") != std::string::npos)
             return;
@@ -31,6 +32,19 @@ struct Program {
         code.resize(h[5]);
         if (!code.empty() && !f.read((char*)code.data(), code.size() * sizeof(Words)))
             return;
+        unsigned count[4] = {};
+        while (!code.empty() && code.back()[0] == 30) {
+            auto op = code.back();
+            code.pop_back();
+            if (!vs || op[1] > 3 || ++count[op[1]] > 5 || (op[2] != 16 && op[2] >= attrs * 4) ||
+                (op[3] != 512 && (op[3] < 4 || op[3] >= extent * 4)))
+                return;
+            transform.push_back(op);
+        }
+        if (!transform.empty())
+            for (unsigned n : count)
+                if (!n)
+                    return;
         valid = f.peek() == std::ifstream::traits_type::eof();
     }
 };
