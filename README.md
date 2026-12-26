@@ -72,3 +72,9 @@ build/wsl/metald3d-replay build/shaders Adreno
 - WSM 现有的 Adreno 桌面输出在独立模块中完成，与本仓库的 AIR 回放是两项不同能力。后续接入必须按完整批次判定支持范围，不能把未支持的指令当作成功，也不能直接跨后端使用原始 GPU 指针。
 
 许可证：GPL-3.0-or-later。
+
+## Windows 免编译回放包
+
+拿到本项目生成的 Windows x64 ZIP 时，先完整解压，双击 **Run-Adreno.cmd**。终端调用可用 `Run-Adreno.cmd --batch`（不暂停）。预期末行含 `PASS submissions=23` 且退出码为 0。设备必须有匹配的 Adreno D3D12 硬件；不会安装驱动、开启 WSM 或更改默认图形设置。包内包含构建时的 Git 版本、GPL 源码、HLSL、DXIL 和 SHA256SUMS.txt。哈希用于检查文件一致性，不是厂商签名。
+
+维护者可在干净的 Git 仓库完成上面的参考库编译及 Windows x64 构建后，运行 `python3 tools/package_replay.py build/MetalD3D-win-x64.zip`。仅接受与已验证参考清单及着色器指纹相同的构建。打包器校验 PE 架构而非编译来源，请只打包自己从相应提交构建并已实测的可执行文件。
