@@ -16,7 +16,7 @@
 | 多目标 | 两个 RGBA16F 和一个 R32F，四个 pass，每个 pass 核对 12,288 个附件像素。 |
 | 4× MSAA | 顶点属性、逐样本着色与 resolve，BGRA 读回 (96, 57, 13, 255)。 |
 
-[WSL ARM64 实机记录](evidence/adreno.txt) · [Windows x64 实机记录](evidence/adreno-windows-x64.txt) · [入口与绑定](evidence/manifest.json) · [DXIL 指纹](evidence/dxc.txt) · [第一阶段](evidence/adreno-first.txt) · [WSM 接口与边界](docs/WSM.md) · [来源](NOTICE.md)
+[WSL ARM64 实机记录](evidence/adreno.txt) · [Windows ARM64 原生记录](evidence/adreno-windows-arm64.txt) · [Windows x64 实机记录](evidence/adreno-windows-x64.txt) · [入口与绑定](evidence/manifest.json) · [DXIL 指纹](evidence/dxc.txt) · [第一阶段](evidence/adreno-first.txt) · [WSM 接口与边界](docs/WSM.md) · [来源](NOTICE.md)
 
 **23/23 只是这一个测试库**，不是对其他应用的兼容率。纹理试验使用 RGBA32F 而非 XR10 编码；多附件用独立纹理和明确 pass 边界，并非任意 memoryless、同一 draw 内读写或重叠图元。并未验证所有上游测试模式。GPU 时间戳仅覆盖命令执行范围，不包含编译、资源建立和登录。
 
@@ -62,7 +62,18 @@ cmake --build build/wsl --parallel 4
 build/wsl/metald3d-replay build/shaders Adreno
 ~~~
 
-同一台 MateBook 上的 Windows x64 版本也通过全部回放（Windows on Arm 的 x64 仿真，不是原生 ARM64 Windows 构建）。两套执行文件共用同一份 DXIL，校验脚本会比较除 GPU 计时外的所有输出。Windows 可从带 Windows SDK 的 VS Developer Command Prompt 运行 tools\build-windows.cmd，再执行 build\metald3d-replay.exe build\shaders Adreno。默认只选名字含 Adreno 的硬件，第二个参数是可选适配器名片段。
+同一台 MateBook 上的 **Windows ARM64 原生**、Windows x64（仿真）和 WSL ARM64（原生）三种构建均通过回放。三者使用同一份 DXIL，校验脚本比较除计时外的输出。默认只选名字含 Adreno 的硬件，第二个参数是可选适配器名片段。
+
+**Windows ARM64**：在 Visual Studio Developer PowerShell 中，安装 LLVM/Clang、MSVC ARM64 运行库和 Windows SDK 后执行：
+
+~~~powershell
+.\tools\build-arm64.ps1
+.\build\arm64\metald3d-replay.exe build\shaders Adreno
+~~~
+
+此处用 x64 开发机上的 clang-cl 19.1.5、MSVC 14.44.35207 头文件、ARM64 静态库和 SDK 10.0.26100.0 交叉编译。可通过 -VCTools、-Arm64Lib、-LLVM、-SDK、-Version 指定相应位置或版本。目标是 PE32+ ARM64 (0xAA64)，不依赖 x64 仿真或 Vulkan。不要把 GPU 时间戳作为 CPU 端架构性能对比。
+
+Windows x64 也可从 x64 VS Developer Command Prompt 运行 tools\build-windows.cmd，再执行 build\metald3d-replay.exe build\shaders Adreno。
 
 ## 设计边界
 
@@ -75,6 +86,13 @@ build/wsl/metald3d-replay build/shaders Adreno
 
 ## Windows 免编译回放包
 
-拿到本项目生成的 Windows x64 ZIP 时，先完整解压，双击 **Run-Adreno.cmd**。终端调用可用 `Run-Adreno.cmd --batch`（不暂停）。预期末行含 `PASS submissions=23` 且退出码为 0。设备必须有匹配的 Adreno D3D12 硬件；不会安装驱动、开启 WSM 或更改默认图形设置。包内包含构建时的 Git 版本、GPL 源码、HLSL、DXIL 和 SHA256SUMS.txt。哈希用于检查文件一致性，不是厂商签名。
+MateBook E Go 优先选 Windows ARM64 版本。拿到本项目生成的 Windows ZIP 时，先完整解压，双击 **Run-Adreno.cmd**。终端调用可用 `Run-Adreno.cmd --batch`（不暂停）。预期末行含 `PASS submissions=23` 且退出码为 0。设备必须有匹配的 Adreno D3D12 硬件；不会安装驱动、开启 WSM 或更改默认图形设置。包内包含构建时的 Git 版本、GPL 源码、HLSL、DXIL 和 SHA256SUMS.txt。哈希用于检查文件一致性，不是厂商签名。
 
-维护者可在干净的 Git 仓库完成上面的参考库编译及 Windows x64 构建后，运行 `python3 tools/package_replay.py build/MetalD3D-win-x64.zip`。仅接受与已验证参考清单及着色器指纹相同的构建。打包器校验 PE 架构而非编译来源，请只打包自己从相应提交构建并已实测的可执行文件。
+维护者可在干净的 Git 仓库完成上面的参考库编译及对应平台构建后，运行：
+
+~~~sh
+python3 tools/package_replay.py --arch arm64 build/MetalD3D-win-arm64.zip
+python3 tools/package_replay.py --arch x64 build/MetalD3D-win-x64.zip
+~~~
+
+仅接受与已验证参考清单及着色器指纹相同的构建。打包器校验 PE 架构而非编译来源，请只打包自己从相应提交构建并已实测的可执行文件。

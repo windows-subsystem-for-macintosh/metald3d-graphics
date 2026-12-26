@@ -30,15 +30,27 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT)
 
 
-def check_x64(data):
+MACHINES = {"x64": 0x8664, "arm64": 0xAA64}
+
+
+def check_pe(data, arch):
     if len(data) < 64 or data[:2] != b"MZ":
         raise ValueError("expected a PE executable")
     off = struct.unpack_from("<I", data, 60)[0]
-    if data[off : off + 6] != b"PE\x00\x00\x64\x86":
-        raise ValueError("expected Windows x64, not a native ARM64 or x86 binary")
+    if off < 64 or off + 26 > len(data) or data[off : off + 4] != b"PE\0\0":
+        raise ValueError("invalid PE header")
+    machine, sections = struct.unpack_from("<HH", data, off + 4)
+    optional_size, flags, magic = struct.unpack_from("<HHH", data, off + 20)
+    if machine != MACHINES[arch]:
+        raise ValueError("expected a Windows " + arch + " executable")
+    end = off + 24 + optional_size + sections * 40
+    if not sections or optional_size < 112 or end > len(data) or magic != 0x20B:
+        raise ValueError("invalid PE32+ layout")
+    if not (flags & 2) or flags & 0x2000:
+        raise ValueError("expected an executable, not a DLL or object file")
 
 
-def collect():
+def collect(arch):
     if git("status", "--porcelain", "--untracked-files=normal").strip():
         raise ValueError("commit changes first so that the archive contains the matching source")
     revision = git("rev-parse", "HEAD").decode().strip()
@@ -49,11 +61,13 @@ def collect():
     subprocess.run(
         [sys.executable, ROOT / "tools" / "check_evidence.py", "--artifacts", shaders], check=True
     )
-    exe = (ROOT / "build" / "metald3d-replay.exe").read_bytes()
-    check_x64(exe)
+    bindir = ROOT / ("build/arm64" if arch == "arm64" else "build")
+    exe = (bindir / "metald3d-replay.exe").read_bytes()
+    check_pe(exe, arch)
     files = {
         "metald3d-replay.exe": exe,
         "Run-Adreno.cmd": LAUNCH.replace("\n", "\r\n").encode("ascii"),
+        "ARCH.txt": ("windows-" + arch + "\n").encode("ascii"),
         "REVISION.txt": (revision + "\n").encode("ascii"),
         "shaders/manifest.json": (shaders / "manifest.json").read_bytes(),
     }
@@ -74,8 +88,9 @@ def collect():
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("output", type=Path, help="new zip path (will not overwrite)")
+    ap.add_argument("--arch", choices=tuple(MACHINES), default="x64")
     args = ap.parse_args()
-    files = collect()
+    files = collect(args.arch)
     with ZipFile(args.output, "x") as archive:
         for name, data in sorted(files.items()):
             info = ZipInfo("MetalD3D/" + name)
