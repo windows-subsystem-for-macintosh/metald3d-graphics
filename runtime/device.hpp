@@ -22,6 +22,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -39,6 +40,7 @@ inline void check(HRESULT hr, const char* label) {
     }
 }
 struct Shader {
+    static inline std::set<std::string> loaded;
     std::vector<char> code;
     Shader(const std::string& dir, const std::string& name) {
         std::ifstream f(dir + "/" + name + ".dxil", std::ios::binary | std::ios::ate);
@@ -49,6 +51,7 @@ struct Shader {
         f.seekg(0);
         if (!f.read(code.data(), n) || std::memcmp(code.data(), "DXBC", 4))
             throw std::runtime_error("invalid DXIL container: " + name);
+        loaded.insert(name);
     }
     D3D12_SHADER_BYTECODE bytes() const {
         return {code.data(), code.size()};
@@ -151,9 +154,14 @@ struct Device {
         std::memcpy(data, p, size);
         r->Unmap(0, &written);
     }
-    ComPtr<ID3D12RootSignature> root(const D3D12_ROOT_PARAMETER* p, UINT n) {
+    ComPtr<ID3D12RootSignature> root(const D3D12_ROOT_PARAMETER* p, UINT n, UINT flags = 0,
+                                     UINT samplerCount = 0,
+                                     const D3D12_STATIC_SAMPLER_DESC* samplers = nullptr) {
         D3D12_ROOT_SIGNATURE_DESC d{};
         d.NumParameters = n;
+        d.Flags = static_cast<D3D12_ROOT_SIGNATURE_FLAGS>(flags);
+        d.NumStaticSamplers = samplerCount;
+        d.pStaticSamplers = samplers;
         d.pParameters = p;
         ComPtr<ID3DBlob> blob, error;
         check(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &error),

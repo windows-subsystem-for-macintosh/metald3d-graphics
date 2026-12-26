@@ -1,0 +1,27 @@
+adapter=Qualcomm(R) Adreno(TM) 8cx Gen 3 hardware=1 SM_tested=0x62 frequency_hz=19200000
+compute pass=0 words=1024 wrong=0 word1000=3000022
+compute pass=1 words=1024 wrong=0 word1000=591266294
+tri_vertex_own+tri_fragment_own checked=4032 wrong=0 tolerance=0 max_delta=0
+tri_vertex_own+tri_fragment_buffer checked=4032 wrong=0 tolerance=0 max_delta=0
+tri_vertex_buffer+tri_fragment_own checked=4032 wrong=0 tolerance=0 max_delta=0
+tri_vertex_buffer+tri_fragment_buffer checked=4032 wrong=0 tolerance=0 max_delta=0
+changed vertex and color buffers checked=4032 wrong=0 tolerance=0 max_delta=0
+two identical triangles checked=4096 wrong=0 tolerance=0 max_delta=0
+8x4 tiles checked=4096 wrong=0 tolerance=0 max_delta=0
+position to color checked=4096 wrong=0 tolerance=0 max_delta=0
+texture read and dimensions checked=4096 wrong=0 tolerance=0 max_delta=0
+read prior attachment checked=4096 wrong=0 tolerance=0 max_delta=0
+swizzle prior attachment checked=4096 wrong=0 tolerance=0 max_delta=0
+rounded card fetch blend checked=4096 wrong=0 tolerance=1 max_delta=0
+2D texture write checked=65536 wrong=0
+2D point sample + read checked=65536 wrong=0
+packed alpha checked=65536 wrong=0
+argument-buffer texture pair + linear sampler checked=6 wrong=0
+seed_three checked=12288 wrong=0
+carry_three checked=12288 wrong=0
+carry_three_short checked=12288 wrong=0
+carry_three_read0 checked=12288 wrong=0
+resolved BGRA=96,57,13,255
+vertex attribute + sample index + 4x resolve checked=4096 wrong=0
+entries=23 carry_three carry_three_read0 carry_three_short fetch_fragment fetch_rounded photo_planes route_fetch route_seed route_vertex seed_three surface_capture surface_coords tiles_vertex tri_fragment_buffer tri_fragment_own tri_vertex_buffer tri_vertex_own triple_plus_one whole_vertex whole_vertex_twice xr_alpha xr_sample xr_store
+PASS submissions=23 gpu_ticks=16664 gpu_ms=0.867917

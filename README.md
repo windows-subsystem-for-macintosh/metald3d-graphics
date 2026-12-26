@@ -6,9 +6,19 @@
 
 ## 已验证
 
-第一阶段在 MateBook E Go 的 WSL2 ARM64 环境中使用 DXCore 枚举硬件，D3D12 适配器报告 **Qualcomm(R) Adreno(TM) 8cx Gen 3**。拒绝软件适配器。G2 测试库含 23 个入口，首版接受 12 个，其余 11 个显式拒绝。两批共 2,048 个整数、四种顶点和颜色来源、替换缓冲、纹理读取、两遍附件回读和圆角混合均通过。测试使用独立的源和目的 RT，不保证任意重叠片元的顺序回读。
+在 MateBook E Go 的 WSL2 ARM64 环境中用 DXCore 选择 **Qualcomm(R) Adreno(TM) 8cx Gen 3**，禁用软件回退。项目自编译的 G2 测试库共 **23 个 AIR 入口：5 个计算、6 个顶点、12 个片元**。均已由 DXC 编译，并参与 Adreno 实机回放。初版支持 12 个，第二版增加了平铺几何、纹理写入、线性/点采样、三附件、半精度和多重采样等路径。
 
-[首次硬件记录](evidence/adreno-first.txt) · [逐入口报告](evidence/first-manifest.json) · [来源及许可证](NOTICE.md)
+| 实测 | 判据 |
+|---|---|
+| 计算 | 两批 1,024 个整数，含溢出测试。首批第 1000 项为 3000022。 |
+| 光栅 | 四个顶点/颜色来源组合，加一组更换顶点和颜色缓冲；每组排除边线后检查 4,032 个像素。 |
+| 纹理 / 混合 | 256×256 三项纹理/字节检查，二维纹理对、附件回读、圆角混合与平铺绘制。 |
+| 多目标 | 两个 RGBA16F 和一个 R32F，四个 pass，每个 pass 核对 12,288 个附件像素。 |
+| 4× MSAA | 顶点属性、逐样本着色与 resolve，BGRA 读回 (96, 57, 13, 255)。 |
+
+[完整实机记录](evidence/adreno.txt) · [入口与绑定](evidence/manifest.json) · [DXIL 指纹](evidence/dxc.txt) · [第一阶段](evidence/adreno-first.txt) · [WSM 接口与边界](docs/WSM.md) · [来源](NOTICE.md)
+
+**23/23 只是这一个测试库**，不是对其他应用的兼容率。纹理试验使用 RGBA32F 而非 XR10 编码；多附件用独立纹理和明确 pass 边界，并非任意 memoryless、同一 draw 内读写或重叠图元。并未验证所有上游测试模式。GPU 时间戳仅覆盖命令执行范围，不包含编译、资源建立和登录。
 
 ## 复现
 
@@ -33,6 +43,8 @@ export PYTHONPATH=src
 python3 -m metald3d build/metaltri.metallib
 METALD3D_TEST_LIBRARY=build/metaltri.metallib python3 -m unittest discover -s tests -v
 ~~~
+
+支持 Python 标准库离线校验已有的记录：运行 python3 tools/check_evidence.py。加 --artifacts build/shaders 可核对相同工具链和同一份输入产生的逐文件哈希，其他编译器版本不一定逐字节相同。
 
 程序按 MTLB 函数表选择 AIR bitcode，核对长度、散列和 stage，解析 LLVM 指令与参数元数据。默认批量模式下允许部分通过，必须检查 build/shaders/manifest.json 的 refused。指定 --entry 时该入口无法翻译会返回非零。只为**可信的本地开发测试库**设计，不把它当作任意二进制解析服务。
 

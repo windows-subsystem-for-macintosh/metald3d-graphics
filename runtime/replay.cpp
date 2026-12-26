@@ -2,6 +2,7 @@
 // The test workload is derived from iDroid tests/guest/metaltri.m, GPL-3.0-or-later.
 // This replays the public test's command sequence, not proprietary system shaders.
 #include "device.hpp"
+#include "multipass.hpp"
 #include <cmath>
 
 using namespace md;
@@ -66,7 +67,7 @@ struct Render {
     unsigned next = 0;
     Render(Device& device, std::string directory) : d(device), dir(std::move(directory)) {
         D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 0, 0};
-        D3D12_ROOT_PARAMETER p[4]{};
+        D3D12_ROOT_PARAMETER p[5]{};
         p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
         p[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
         for (unsigned i = 1; i <= 2; i++) {
@@ -77,7 +78,10 @@ struct Render {
         p[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         p[3].DescriptorTable = {1, &range};
         p[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-        root = d.root(p, 4);
+        p[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        p[4].Constants = {2, 0, 2};
+        p[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+        root = d.root(p, 5, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
         vertex = d.buffer(256, D3D12_HEAP_TYPE_UPLOAD);
         color = d.buffer(256, D3D12_HEAP_TYPE_UPLOAD);
         rect = d.buffer(256, D3D12_HEAP_TYPE_UPLOAD);
@@ -117,25 +121,7 @@ struct Render {
     }
     Picture draw(const char* v, const char* f, unsigned count = 3) {
         Shader vs(dir, v), ps(dir, f);
-        D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
-        pd.pRootSignature = root.Get();
-        pd.VS = vs.bytes();
-        pd.PS = ps.bytes();
-        pd.SampleMask = UINT32_MAX;
-        auto& blend = pd.BlendState.RenderTarget[0];
-        blend.SrcBlend = blend.SrcBlendAlpha = D3D12_BLEND_ONE;
-        blend.DestBlend = blend.DestBlendAlpha = D3D12_BLEND_ZERO;
-        blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-        blend.LogicOp = D3D12_LOGIC_OP_NOOP;
-        blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-        pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-        pd.RasterizerState.DepthClipEnable = TRUE;
-        pd.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-        pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-        pd.NumRenderTargets = 1;
-        pd.RTVFormats[0] = format;
-        pd.SampleDesc.Count = 1;
+        auto pd = raster(root.Get(), vs, ps, format);
         PSO pso;
         check(d.gpu->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&pso)), "graphics PSO");
         auto& dst = targets[next];
@@ -149,6 +135,8 @@ struct Render {
         cmd->SetGraphicsRootConstantBufferView(1, color->GetGPUVirtualAddress());
         cmd->SetGraphicsRootConstantBufferView(2, rect->GetGPUVirtualAddress());
         cmd->SetGraphicsRootDescriptorTable(3, srv[1 - next]);
+        const unsigned tiles[2] = {8, 4};
+        cmd->SetGraphicsRoot32BitConstants(4, 2, tiles, 0);
         D3D12_VIEWPORT vp{0, 0, float(side), float(side), 0, 1};
         D3D12_RECT bounds{0, 0, side, side};
         cmd->RSSetViewports(1, &vp);
@@ -224,6 +212,8 @@ void graphics(Device& d, const std::string& dir) {
         0, true);
     validate("two identical triangles", r.draw("whole_vertex_twice", "tri_fragment_own", 6),
              [](unsigned, unsigned) { return Pixel{64, 128, 255, 255}; });
+    validate("8x4 tiles", r.draw("tiles_vertex", "tri_fragment_own", 8 * 4 * 6),
+             [](unsigned, unsigned) { return Pixel{64, 128, 255, 255}; });
     auto coords = r.draw("whole_vertex", "surface_coords");
     validate("position to color", coords,
              [](unsigned x, unsigned y) { return Pixel{0, uint8_t(y), uint8_t(x), 255}; });
@@ -264,6 +254,17 @@ int main(int argc, char** argv) {
         Device d(argc == 3 ? argv[2] : "Adreno");
         compute(d, argv[1]);
         graphics(d, argv[1]);
+        TextureCompute images(d, argv[1]);
+        images.grid();
+        images.planes();
+        mrt(d, argv[1]);
+        multisample(d, argv[1]);
+        std::cout << "entries=" << Shader::loaded.size();
+        for (const auto& n : Shader::loaded)
+            std::cout << ' ' << n;
+        std::cout << '\n';
+        if (Shader::loaded.size() != 23)
+            throw std::runtime_error("incomplete fixture coverage");
         if (!d.totalTicks)
             throw std::runtime_error("no hardware timestamps");
         std::cout << "PASS submissions=" << d.serial << " gpu_ticks=" << d.totalTicks

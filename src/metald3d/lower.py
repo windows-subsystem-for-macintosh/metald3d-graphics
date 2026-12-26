@@ -9,12 +9,15 @@ import math
 import re
 import struct
 
+from . import abi, extended
 from .container import Refusal, require
 
 ID = r"%[a-zA-Z0-9._]+"
-T = r"(?:float|i32|<[234] x (?:float|i32)>)"
+T = r"(?:half|float|i32|<[234] x (?:half|float|i32)>)"
 TYPES = {
     "float": "float",
+    "half": "float",
+    "<4 x half>": "float4",
     "i32": "uint",
     **{f"<{n} x {t}>": h + str(n) for n in (2, 3, 4) for t, h in [("float", "float"), ("i32", "uint")]},
 }
@@ -44,6 +47,8 @@ def split(text):
 def constant(s, kind):
     if s in ("poison", "undef"):
         return None
+    if re.fullmatch(r"0xH[0-9A-Fa-f]{4}", s):
+        return repr(struct.unpack(">e", bytes.fromhex(s[3:]))[0]) + "f"
     if kind == "uint":
         require(re.fullmatch(r"-?\d{1,10}", s), "bad integer")
         return str(int(s) & 0xFFFFFFFF) + "u"
@@ -110,12 +115,17 @@ class Lower:
         return self.expr(m[2], TYPES[m[1]])
 
     def texture_decl(self, name, kind):
-        require(self.texture is None and self.stage == "fragment", "need exactly one texture SRV")
+        require(
+            self.texture is None and self.stage in ("kernel", "fragment"),
+            "need exactly one texture SRV",
+        )
         self.texture = name
         self.decl.append("Texture2D<float4> image0 : register(t1);")
         self.bindings.append([kind, 0, "t1"])
 
     def param(self, idx, name, kind, desc):
+        if extended.parameter(self, name, kind, desc):
+            return
         if kind in ("thread_position_in_grid", "vertex_id", "position"):
             require(
                 kind
@@ -168,6 +178,8 @@ class Lower:
         require(m, "unsupported call")
         ty, fn, params = m.groups()
         args = split(params)
+        if extended.call(self, key, fn, args):
+            return
         if fn.startswith("get_") and fn.endswith("_texture_2d"):
             require(
                 fn in ("get_width_texture_2d", "get_height_texture_2d")
@@ -187,7 +199,8 @@ class Lower:
                 len(args) == 6
                 and args[0].endswith(" " + self.texture)
                 and args[1].endswith(" " + self.read)
-                and args[3:] == ["<2 x i32> zeroinitializer", "i32 0", "i32 1"],
+                and args[3:5] == ["<2 x i32> zeroinitializer", "i32 0"]
+                and args[5] in ("i32 0", "i32 1"),
                 "nontrivial texture read",
             )
             self.emit(key, "float4", "image0.Load(int3(" + self.typed(args[2]) + ",0))")
@@ -203,6 +216,7 @@ class Lower:
             "convert.u.v2i32.f.v2f32": "uint2",
             "convert.f.v2f32.u.v2i32": "float2",
             "min.u.v2i32": "min",
+            "convert.f.f32.u.i32": "float",
         }
         require(fn in intr, "unsupported AIR intrinsic: " + fn)
         self.emit(key, TYPES[ty], intr[fn] + "(" + ", ".join(map(self.typed, args)) + ")")
@@ -213,6 +227,8 @@ class Lower:
         key = None
         if " = " in line:
             key, line = line.split(" = ", 1)
+        if extended.instruction(self, key, line, split):
+            return
         if line.startswith(("call ", "tail call ")):
             return self.call(key, line)
         if m := re.fullmatch(r"zext i32 (" + ID + r") to i64", line):
@@ -238,14 +254,15 @@ class Lower:
                     self.ptr[key] = self.ptr[src]
                 else:
                     require(
-                        len(a) == 3 and a[0] in ("i32", "<2 x float>"), "unsupported element stride"
+                        len(a) == 3 and a[0] in ("i32", "<2 x float>", "i8", "<4 x float>"),
+                        "unsupported element stride",
                     )
                     self.ptr[key] = (kind, base, self.expr(a[2].removeprefix("i64 "), "uint"))
         elif line.startswith("load "):
             a = split(line[5:])
             ty = TYPES[a[0]]
             kind, base, offset = self.ptr[a[1].split()[-1]]
-            if kind == "uniform" and ty == "float4":
+            if kind == "tile" and ty == "uint2" or kind == "uniform" and ty == "float4":
                 rhs = base
             elif kind == "array" and ty == "float2":
                 rhs = f"{base}[{offset}]"
@@ -261,11 +278,28 @@ class Lower:
             kind, base, offset = self.ptr[a[1].split()[-1]]
             require(kind == "out", "non-writable destination")
             self.body.append(f"{base}.Store(4u * {offset},{self.typed(a[0])});")
-        elif m := re.fullmatch(r"(add|mul|urem|fmul|fadd|fsub) (?:fast )?(" + T + ") (.+)", line):
+        elif m := re.fullmatch(
+            r"(add|mul|urem|fmul|fadd|fsub|udiv|fdiv|shl|sub|or) (?:fast )?(" + T + ") (.+)", line
+        ):
             typ = TYPES[m[2]]
             x, y = split(m[3])
-            symbol = {"add": "+", "mul": "*", "urem": "%", "fmul": "*", "fadd": "+", "fsub": "-"}[m[1]]
-            self.emit(key, typ, self.expr(x, typ) + " " + symbol + " " + self.expr(y, typ))
+            symbol = {
+                "add": "+",
+                "mul": "*",
+                "urem": "%",
+                "fmul": "*",
+                "fadd": "+",
+                "fsub": "-",
+                "udiv": "/",
+                "fdiv": "/",
+                "shl": "<<",
+                "sub": "-",
+                "or": "|",
+            }[m[1]]
+            result = self.expr(x, typ) + " " + symbol + " " + self.expr(y, typ)
+            if m[2] == "half":
+                result = "f16tof32(f32tof16(" + result + "))"
+            self.emit(key, typ, result)
         elif line.startswith("shufflevector "):
             a, b, c = split(line[14:])
 
@@ -307,8 +341,8 @@ class Lower:
 
     def build(self, ir, name):
         require('target triple = "air64' in ir, "not AIR64")
-        stage = re.findall(r"^!air\.(kernel|vertex|fragment) = ", ir, re.MULTILINE)
-        require(stage == [self.stage], "stage mismatch")
+        extended.init(self, ir)
+        metadata = abi.arguments(ir, self.stage, name)
         for m in re.finditer(
             r"^(@[\w.]+) = .*?constant \[(\d+) x <2 x float>\] \[(.*)\], align 8$", ir, re.MULTILINE
         ):
@@ -323,10 +357,10 @@ class Lower:
             re.MULTILINE | re.DOTALL,
         )
         require(m, "unsupported entry point")
-        for i, arg in enumerate(split(m[1])):
-            desc = re.search(r"^!\d+ = !\{i32 " + str(i) + r', !"air\.(\w+)"(.*)$', ir, re.MULTILINE)
-            require(desc, "missing argument metadata")
-            self.param(i, arg.split()[-1], desc[1], desc[0])
+        params = split(m[1])
+        require(len(params) == len(metadata), "metadata length mismatch")
+        for i, (arg, (kind, desc)) in enumerate(zip(params, metadata)):
+            self.param(i, arg.split()[-1], kind, desc)
         require(len(m[2].splitlines()) <= 256, "function too large")
         for raw in m[2].splitlines():
             line = raw.strip()
@@ -337,7 +371,12 @@ class Lower:
             "kernel": "[numthreads(64,1,1)]\nvoid main(@)",
             "vertex": "float4 main(@) : SV_Position",
             "fragment": "float4 main(@) : SV_Target0",
-        }[self.stage].replace("@", self.base)
+        }[self.stage]
+        if self.stage == "kernel":
+            sig = sig.replace("64,1,1", ",".join(map(str, self.threads)))
+        if self.output_type:
+            sig = "Output main(@)"
+        sig = sig.replace("@", ", ".join([self.base] + self.extra_args))
         return "\n".join(self.decl + [sig + " {"] + ["    " + s for s in self.body] + ["}", ""])
 
 
@@ -349,4 +388,10 @@ def translate(ir, name, stage):
         if isinstance(e, Refusal):
             raise
         raise Refusal("unsupported typed IR structure: " + str(e)[:100]) from e
-    return text, {"name": name, "stage": stage, "profile": ENTRY[stage], "bindings": driver.bindings}
+    return text, {
+        "name": name,
+        "stage": stage,
+        "profile": ENTRY[stage],
+        "bindings": driver.bindings,
+        "threads": driver.threads if stage == "kernel" else None,
+    }

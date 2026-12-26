@@ -111,25 +111,40 @@ class LoweringTests(TestCase):
         with self.assertRaises(Refusal):
             translate(IR, "scale", "vertex")
 
+    def test_metadata_follows_references(self):
+        decoy = '!55 = !{i32 1, !"air.unrelated"}\n'
+        src, desc = translate(IR.replace("!air.kernel", decoy + "!air.kernel"), "scale", "kernel")
+        self.assertIn("RWByteAddressBuffer", src)
+        self.assertEqual(desc["bindings"][1][2], "u1")
+        with self.assertRaises(Refusal):
+            translate(IR.replace("!7, !8, !9", "!7, !9, !8"), "scale", "kernel")
+
+    def test_lanes(self):
+        with self.assertRaises(Refusal):
+            translate(IR.replace("i32 %x, 19", "i32 %x, <i32 1, i32 2>"), "scale", "kernel")
+
+    def test_bad_count(self):
+        b = bytearray(synthetic())
+        b[88:92] = pack("<I", 0xFFFFFFFF)
+        with self.assertRaises(Refusal):
+            Library(b)
+
+    def test_missing_store_target(self):
+        with self.assertRaises(Refusal):
+            translate(IR.replace("%b, align", "%undefined, align"), "scale", "kernel")
+
+    def test_budget_and_control_flow(self):
+        with self.assertRaises(Refusal):
+            translate(IR.replace("entry:", "entry:\n" + "  br label %loop\n" * 256), "scale", "kernel")
+        with self.assertRaises(Refusal):
+            translate(IR.replace("ret void", "br label %loop"), "scale", "kernel")
+
     def test_fixture_optional(self):
         if not os.getenv("METALD3D_TEST_LIBRARY"):
             self.skipTest("local G2 .metallib not supplied")
         lib = Library.read(Path(os.environ["METALD3D_TEST_LIBRARY"]))
         self.assertEqual(len(lib.entries), 23)
-        for name in (
-            "triple_plus_one",
-            "tri_vertex_own",
-            "tri_vertex_buffer",
-            "tri_fragment_own",
-            "tri_fragment_buffer",
-            "whole_vertex",
-            "whole_vertex_twice",
-            "surface_coords",
-            "surface_capture",
-            "fetch_fragment",
-            "fetch_rounded",
-            "route_fetch",
-        ):
+        for name in lib.entries:
             f = lib.entries[name]
             src, desc = translate(f.llvm(os.getenv("LLVM_DIS", "llvm-dis-18")), f.name, f.stage)
             self.assertIn("main(", src)
