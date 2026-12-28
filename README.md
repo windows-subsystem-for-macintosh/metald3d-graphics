@@ -17,6 +17,8 @@ The Metal → Direct3D 12 graphics backend of [WSM (Windows Subsystem for Macint
 
 Live path: [WSM interface and limits](docs/WSM.md) · [queue implementation](runtime/wsm/backend.cpp) · [shader compilation](src/metald3d/wsm/compile.py). Device evidence: [evidence/](evidence/).
 
+**Reproduce.** The repository ships a public Metal fixture ([tests/fixtures/metaltri.metal](tests/fixtures/metaltri.metal)): compile it with Xcode's `metal` and `metallib`, translate it with `python3 -m metald3d`, and replay it on any Adreno D3D12 device (ARM64 WSL, Windows ARM64, or Windows x64). Full commands: the 复现 section below and [docs/WSM.md](docs/WSM.md).
+
 **Status.** Prototype validated on reference hardware; it does not yet replace macOS Metal.framework, WindowServer, or the full WSM renderer.
 
 **Part of WSM.** Sibling repositories: [x86-core](https://github.com/windows-subsystem-for-macintosh/x86-core) (x86-64 core) · [arm-core](https://github.com/windows-subsystem-for-macintosh/arm-core) (ARM64 core).
@@ -27,13 +29,13 @@ Live path: [WSM interface and limits](docs/WSM.md) · [queue implementation](run
 
 ## WSM 实时绘制
 
-在已配置的 WSM 目录打开 **WSM-MetalD3D.cmd**。实时路径保留 Reims、metal2vulkan 和 Vulkan 命令前端，将符合条件的真实 Metal 绘制转到 Adreno 的 D3D12 图形队列。GPU 完成后把结果写回客体渲染目标，跳过相应的软件光栅化。未覆盖的绘制继续走 Lavapipe。新着色器可在 MateBook 上按需编译，经软件结果对照再启用。
+在已安装 WSM 发行版的机器上运行仓库根目录的 **WSM-MetalD3D.cmd**。实时路径保留 Reims、metal2vulkan 和 Vulkan 命令前端，将符合条件的真实 Metal 绘制转到 Adreno 的 D3D12 图形队列。GPU 完成后把结果写回客体渲染目标，跳过相应的软件光栅化。未覆盖的绘制继续走 Lavapipe。新着色器可在目标设备（参考机 MateBook E Go）上按需编译，经软件结果对照再启用。
 
 [实时接入、运行、复现与限制](docs/WSM.md) · [队列实现](runtime/wsm/backend.cpp) · [着色器编译](src/metald3d/wsm/compile.py)
 
 当前 WSM 安装的默认组合是 **balanced + adaptive**。同一次提交可串联多段绘制，并在确认输入完全相同时重用已完成的小图层。查看器里的“已绘制”只统计硬件真实完成并回写的绘制，另计软件和图层复用。默认仍由 CPU 编码传图，以便分辨绘制和显示环节的收益。
 
-在 WSM 根目录运行 `.\WSM-MetalD3D.cmd --demo`，从宿主查看器打开客体 Safari。在 **客体** 访问 http://127.0.0.1:8789/ 即可复测动态光照。也可单独查看三份离线测试页：[滚动](examples/scroll.html) · [三角形与像素读回](examples/triangle.html) · [多光源动画](examples/light-field.html)。仅在宿主浏览这些文件并不能证明 WSM 加速。
+运行仓库根目录的 `WSM-MetalD3D.cmd --demo`，从宿主查看器打开客体 Safari。在 **客体** 访问 http://127.0.0.1:8789/ 即可复测动态光照。也可单独查看三份离线测试页：[滚动](examples/scroll.html) · [三角形与像素读回](examples/triangle.html) · [多光源动画](examples/light-field.html)。仅在宿主浏览这些文件并不能证明 WSM 加速。
 
 ## 独立 AIR 回放（不依赖 Vulkan）
 
@@ -57,16 +59,20 @@ Live path: [WSM interface and limits](docs/WSM.md) · [queue implementation](run
 
 ## 复现
 
-### 1. 准备自己的 Metal 测试库
+### 1. 准备 Metal 测试库
 
-已持有 WSM 的 G2 测试程序时，在其所在机器执行下述第一种方式。也可在有 Metal 编译工具的 Mac 上执行第二种。只把自己的测试库复制到构建机的 build 目录；不同 Xcode 版本的 IR 可能不同。
+仓库自带公开测试源 tests/fixtures/metaltri.metal（GPL-3.0-or-later，见 NOTICE.md）。在任何带 Metal 工具链的 Mac 上编译：
 
 ~~~sh
-python3 tools/extract_g2.py /path/to/metaltri build/metaltri.metallib
-# 或在 Mac 上：
 mkdir -p build
 xcrun -sdk macosx metal -c tests/fixtures/metaltri.metal -o build/tri.air
 xcrun -sdk macosx metallib build/tri.air -o build/metaltri.metallib
+~~~
+
+也可改用自己的 Metal 测试库（不同 Xcode 版本的 IR 可能不同；只把自己的测试库复制到 build 目录）：
+
+~~~sh
+python3 tools/extract_g2.py /path/to/your.metallib build/metaltri.metallib
 ~~~
 
 ### 2. 翻译并编译
