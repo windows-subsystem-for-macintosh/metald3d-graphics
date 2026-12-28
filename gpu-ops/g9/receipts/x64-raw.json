@@ -1,0 +1,6 @@
+{
+  "args": "--check --raw --seconds 55",
+  "file": "D361324FC128B22A7D819275398DF3597C359BEDCAD43AFAE1AF5604BEFB717D",
+  "exit": 0,
+  "result": "adapter=NVIDIA GeForce GTX 1060 5GB hardware=1 output=borderless flip-discard format=BGRA8 size=1280x800 mode=direct\nreceived=2 drawn=1 superseded=0 patches=0 bytes=8192000 last=154 input_ok=0 input_errors=0\nPASS Present=1 occluded=0 readbacks=1 matched_bytes=4096000"
+}

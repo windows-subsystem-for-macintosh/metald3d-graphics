@@ -1,0 +1,96 @@
+--- a/runner.py
++++ b/runner.py
+@@ -29,7 +29,7 @@
+ 
+ def announce(s):
+     with contextlib.suppress(OSError):
+-        print("WSM24:", s, flush=True)
++        print("WSM25:", s, flush=True)
+ 
+ 
+ def sha256(file):
+@@ -146,11 +146,14 @@
+                          '--entrypoint', 'sha256sum', image, GUEST_KERNEL, WEB)
+     check([s.split()[0] for s in digests.splitlines()] == [sha256(kernel), sha256(web)],
+           'container bind verification failed')
+-    if os.environ['WSM_SCANOUT']=='legacy':return mounts
++    from render import mount
++    mount(folder,image,mounts)
++    use_metal=os.environ.get('WSM_RENDERER') in ('lab','hardware','verify','training','adaptive')
++    if os.environ['WSM_SCANOUT']=='legacy' and not use_metal:return mounts
+     for lib in [Path('/usr/lib/wsl/lib'),*sorted(Path('/usr/lib/wsl/drivers').glob('qcdx8280.inf_arm64_*'))]:
+         if lib.is_dir() and not lib.is_symlink():
+             mounts.extend(['--mount',f'type=bind,src={lib},dst={lib},readonly'])
+-    if os.environ['WSM_SCANOUT']=='adreno':
++    if os.environ['WSM_SCANOUT']=='adreno' or use_metal:
+         check(Path('/dev/dxg').is_char_device(),'WSL dxg missing')
+         mounts.extend(['--device','/dev/dxg:rw'])
+         with (folder/'selftest.txt').open('xb') as o:
+@@ -158,7 +161,7 @@
+                         '--entrypoint','/opt/wsm/check-scanout',image,'/opt/wsm/panel.dxil','32'],
+                         check=True,stdout=o,stderr=subprocess.STDOUT,timeout=45)
+         check('ADRENO_PASS' in (folder/'selftest.txt').read_text(),'failed hardware check')
+-        announce('Adreno hardware scanout self-test passed')
++        announce('Adreno compute device self-test passed; this is not a guest draw')
+     return mounts
+ 
+ 
+@@ -219,10 +222,12 @@
+     idle()
+     archive(folder, image, 'prior')
+     flags = "--log frames --only WindowServer"
+-    flags += ''.join(' --system-env '+v+'=1' for v in old.ENV)
++    rb_gpu=os.environ.get('WSM_RENDERBOX')=='gpu'
++    flags += ''.join(' --system-env '+v+('=0' if rb_gpu and v=='RB_DISABLE_GPU' else '=1') for v in old.ENV)
++    state['renderbox']='gpu' if rb_gpu else 'compat'
+     if os.environ['WSM_XFER']=='ring' and os.environ['WSM_SCANOUT']!='legacy':
+         flags += ' --panel-socket /tmp/wsm24.sock'
+-    env = ["WSM_XFER="+os.environ['WSM_XFER'],"WSM_PROFILE=macos", "WSM_GPU=lavapipe", "LP_NUM_THREADS="+os.environ["LP_NUM_THREADS"], "WSM_SURFACE_RAM=1024",
++    env = ["WSM_RENDERER="+os.environ["WSM_RENDERER"],"WSM_XFER="+os.environ['WSM_XFER'],"WSM_PROFILE=macos", "WSM_GPU=lavapipe", "LP_NUM_THREADS="+os.environ["LP_NUM_THREADS"], "WSM_SURFACE_RAM=1024",
+            "WSM_PANEL=1280x800@128", "IDROID_REFRESH="+os.environ["WSM_HZ"],"WSM_SCANOUT="+os.environ["WSM_SCANOUT"], "IDROID_ARGS="+flags]
+     old.check_idle(old.COPY)
+     check(old.helper(image, 'check')['isolated'], 'lost v10 isolation')
+@@ -251,7 +256,8 @@
+                  panel=sha256(folder/'web-panel.py'), inputs=sha256(folder/'inputs.json'))
+     save(folder/'status.json', state)
+     pump = Collector()
+-    attached = cap = thread = None
++    attached = cap = thread = job = None
++    import render
+     try:
+         attached = subprocess.Popen(['docker', 'start', '-a', cid], stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, bufsize=1 << 18)
+@@ -264,6 +270,9 @@
+             time.sleep(.25)
+         else:
+             raise RuntimeError("start timed out")
++        job=render.worker_start(folder,state,announce)
++        state['demo']=os.environ.get('WSM_DEMO')=='1'
++        if state['demo']:render.start_demos(folder,cid,announce)
+         fixture=sys.stdin.buffer.read(7)
+         state['login_mode']='fixture' if fixture else 'manual'
+         save(folder/'status.json',state)
+@@ -281,6 +290,7 @@
+                                       stdin=code, stdout=subprocess.PIPE, timeout=15)
+         check(verified.returncode == cap.returncode, 'frame recheck mismatch')
+     finally:
++        render.worker_stop(folder,job,state)
+         subprocess.run(['docker', 'stop', '-t', '15', cid], stdout=subprocess.DEVNULL, check=True, timeout=45)
+         state['stopped'] = old.docker('inspect', '-f', '{{.State.Running}}', cid) == 'false'
+         check(state['stopped'], 'test container did not stop')
+@@ -322,13 +332,14 @@
+             check(final['calls']==final['submits'] and final['gpu_ms']>0 and final['tick_freq']>0,'no D3D12 timing')
+         if os.environ['WSM_XFER']=='ring':
+             check(final['shared']==final['calls'] and final['shared']>0,'frame transport mismatch')
++    render.summarize(folder,state)
+     return 0 if state['desktop'] and state['finder_samples'] and state['dock_samples'] else 2
+ 
+ 
+ def main(folder, action):
+     import fcntl
+     os.umask(0o077)
+-    state = dict(exit=1, phase='preflight', run=folder.name,scanout_mode=os.environ['WSM_SCANOUT'],refresh=int(os.environ['WSM_HZ']))
++    state = dict(renderer=os.environ['WSM_RENDERER'],exit=1, phase='preflight', run=folder.name,scanout_mode=os.environ['WSM_SCANOUT'],refresh=int(os.environ['WSM_HZ']))
+     with (folder.parent/'.wsm-g3-v15.lock').open('a') as lock:
+         try:
+             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

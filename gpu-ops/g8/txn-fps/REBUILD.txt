@@ -1,0 +1,7 @@
+[770/772] Compiling C object src/compiler/nir/libnir.a.p/meson-generated_.._nir_opt_algebraic.c.o
+[771/772] Linking static target src/compiler/nir/libnir.a
+[772/772] Linking target src/gallium/targets/lavapipe/libvulkan_lvp.so
+721163d814535fad83c703e3139e2227f0b60027d0ad643ef2edcf213f2c0501  build/lvp-md.so
+721163d814535fad83c703e3139e2227f0b60027d0ad643ef2edcf213f2c0501  build/lvp-md.so
+721163d814535fad83c703e3139e2227f0b60027d0ad643ef2edcf213f2c0501  /mnt/d/WSM/gpu-ops/g8/build/lvp-perf.so
+PASS: clean adapter byte-identical

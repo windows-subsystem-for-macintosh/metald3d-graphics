@@ -1,0 +1,3 @@
+warning: kernel/ipc.cpp has type 100755, expected 100644
+warning: kernel/kevent.cpp has type 100755, expected 100644
+warning: kernel/threads.cpp has type 100755, expected 100644

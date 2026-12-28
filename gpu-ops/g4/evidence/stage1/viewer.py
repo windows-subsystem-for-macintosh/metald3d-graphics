@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Convert the original touch-only test page into a loopback macOS HID viewer."""
+HTML = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>WSM · Finder</title>
+<link rel="icon" href="data:,"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101318;color:#f4f6f8;font:14px system-ui,sans-serif;display:grid;place-content:center;min-height:100dvh}
+main{width:min(98vw,calc((100dvh - 95px) * 1.6),1280px)}
+header,footer{display:flex;gap:12px;justify-content:space-between;align-items:center;color:#b8c3d0;min-height:42px}
+b{color:#f0f7ff;letter-spacing:.08em}button{border:1px solid #425567;background:#1e2934;color:#e9f2fa;border-radius:6px;padding:5px 10px;cursor:pointer}
+section{position:relative;aspect-ratio:8/5;overflow:hidden;border-radius:5px;background:#080b0f}
+img{display:block;width:100%;height:100%;object-fit:contain;touch-action:none;user-select:none;cursor:default}
+section:focus-within{outline:2px solid #58c8a6}#veil{position:absolute;inset:0;background:#151e28;display:grid;place-content:center;text-align:center;line-height:2.5}
+#veil[hidden]{display:none}small{color:#8ddac6}span{font-variant-numeric:tabular-nums}
+main:fullscreen{display:grid;place-items:center;background:#080b0f}
+main:fullscreen header,main:fullscreen footer{display:none}
+main:fullscreen section{width:min(100vw,160dvh);border-radius:0;outline:none}
+@media(max-width:590px){#hint{display:none}footer{justify-content:center}header{font-size:11px}}
+</style></head>
+<body><main><header><b>WSM / macOS</b><span id="state">正在连接…</span><button id="full">全屏</button></header>
+<section><img id="screen" draggable="false" tabindex="0" alt="Mac 桌面"><div id="veil"><b>WSM</b><span id="phase">等待测试来宾启动</span></div></section>
+<footer><small id="hint">点击画面后使用鼠标和键盘 · Ctrl 映射为 ⌘</small>
+<div><button data-chord="8,17">新建窗口</button> <button data-chord="10,10">前往文件夹</button> <button data-chord="0,41">Esc</button></div></footer></main>
+<script>
+const $=id=>document.getElementById(id), img=$('screen'), veil=$('veil');
+let enabled=false,held=0,running=false,queue=[],frameURL='',seen=0;
+let pos={x:.5,y:.5};
+const codes={Enter:40,Escape:41,Backspace:42,Tab:43,Space:44,Minus:45,Equal:46,BracketLeft:47,BracketRight:48,Backslash:49,Semicolon:51,Quote:52,Backquote:53,Comma:54,Period:55,Slash:56,Home:74,PageUp:75,Delete:76,End:77,PageDown:78,ArrowRight:79,ArrowLeft:80,ArrowDown:81,ArrowUp:82};
+for(let i=0;i<26;i++)codes['Key'+String.fromCharCode(65+i)]=4+i;
+for(let i=0;i<10;i++)codes['Digit'+((i+1)%10)]=30+i;
+async function flush(){
+ if(running)return; running=true;
+ try{while(queue.length){const cmd=queue.shift(); const r=await fetch('/api/hid',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cmd)});
+ if(!r.ok)throw Error('input');}}
+ catch(e){queue=[];$('hint').textContent='输入未送达，请检查连接后再操作';}
+ finally{running=false;}
+}
+function post(body){
+ if(!enabled)return;
+ const last=queue[queue.length-1];
+ if(body.kind==='motion' && last && last.kind==='motion' && body.mask===last.mask)queue[queue.length-1]=body;
+ else if(queue.length<96||body.kind==='release')queue.push(body);
+ else $('hint').textContent='输入队列繁忙，请稍候';
+ flush();
+}
+function pointer(e,kind,mask){
+ const rect=img.getBoundingClientRect(), clamp=n=>Math.max(0,Math.min(.99999,n));
+ pos={x:clamp((e.clientX-rect.left)/rect.width),y:clamp((e.clientY-rect.top)/rect.height)};
+ held=mask;post({kind,mask,...pos});
+}
+document.addEventListener('fullscreenchange',()=>{if(enabled)img.focus()});
+function release(){if(held){held=0;post({kind:'release',mask:0,...pos});}}
+img.onpointerdown=e=>{if(!enabled||!e.isPrimary)return;e.preventDefault();img.focus();img.setPointerCapture(e.pointerId);pointer(e,'press',e.buttons&7)};
+img.onpointermove=e=>{if(e.isPrimary)pointer(e,'motion',held)};
+img.onpointerup=e=>{if(e.isPrimary)pointer(e,'release',0)};
+img.onpointercancel=img.onlostpointercapture=window.onblur=release;
+img.oncontextmenu=e=>e.preventDefault();
+img.onwheel=e=>{e.preventDefault();post({kind:'wheel',dy:-Math.sign(e.deltaY),dx:Math.sign(e.deltaX)})};
+img.onkeydown=e=>{if(!enabled||e.isComposing)return;const key=codes[e.code];if(!key)return;e.preventDefault();
+ post({kind:'chord',key,mods:(e.shiftKey?2:0)|(e.altKey?4:0)|((e.metaKey||e.ctrlKey)?8:0)})};
+for(const el of document.querySelectorAll('[data-chord]'))el.onclick=()=>{const [mods,key]=el.dataset.chord.split(',').map(Number);img.focus();post({kind:'chord',key,mods})};
+$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.querySelector('main').requestFullscreen();
+// Always decode a complete first frame. MJPEG in a static Finder session
+// can wait forever for the NEXT boundary before painting the current frame.
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function watch(){
+ while(true){
+  if(!enabled||document.hidden){await pause(150);continue}
+  let next='';
+  try{
+   const response=await fetch('/frame.jpg',{headers:{'X-WSM-After':String(seen)},cache:'no-store',signal:AbortSignal.timeout(5500)});
+   if(response.status===204)continue;
+   if(!response.ok)throw Error('frame');
+   const seq=Number(response.headers.get('X-WSM-Frame'));
+   if(!Number.isSafeInteger(seq)||seq<1)throw Error('counter');
+   next=URL.createObjectURL(await response.blob());
+   const pending=new Image();pending.src=next;await pending.decode();
+   if(!enabled||pending.naturalWidth!==1280||pending.naturalHeight!==800)throw Error('geometry');
+   const old=frameURL;frameURL=next;next='';img.src=frameURL;seen=seq;img.dataset.frame=seq;
+   if(old)URL.revokeObjectURL(old);
+   veil.hidden=true;
+  }catch(e){if(next)URL.revokeObjectURL(next);await pause(250)}
+ }
+}
+watch();
+async function poll(){
+ try{
+ const s=await (await fetch('/api/status',{cache:'no-store'})).json();
+ enabled=s.connected&&s.power&&s.frames>0&&['desktop','manual'].includes(s.aqua);
+ $('state').textContent=s.connected?s.width+' × '+s.height+' · 帧 '+s.frames:'等待连接';
+ if(!enabled){veil.hidden=false;seen=0;}
+ if(!enabled)$('phase').textContent=!s.power?'面板休眠':s.aqua==='submitted'?'正在进入 Finder 桌面…':s.aqua==='waiting'?'正在启动 macOS · 等待自动登录…':'正在连接面板…';
+ }catch(e){enabled=false;seen=0;veil.hidden=false;$('phase').textContent='连接中断，正在重试…';}
+ setTimeout(poll,1000);
+}
+poll();
+</script></body></html>"""
+
+SUPPORT=r'''
+from pathlib import Path
+import re
+_WS_ROOT=Path('/tmp/wsm15panel')
+def phase():
+    try:
+        result=json.loads((_WS_ROOT/'gate.json').read_bytes())['phase']
+        return result if result in ('waiting','manual','submitted','desktop') else 'waiting'
+    except (KeyError,ValueError,OSError):
+        return 'waiting'
+
+def deliver(bridge,data):
+    # A complete keyboard chord is always released, even when focus leaves the tab.
+    kind=data.get('kind')
+    def integer(k,hi):
+        v=data.get(k)
+        if type(v) is not int or not 0<=v<=hi:raise InvalidControl('invalid integer')
+        return v
+    if kind=='chord':
+        key=integer('key',82)
+        mods=integer('mods',15)
+        if not (4<=key<=56 or 74<=key<=82):raise InvalidControl('invalid key')
+        group=[224+i for i in range(4) if mods & (1<<i)]+[key]
+        payload=b''.join(struct.pack('<4sIIII',b'IDKY',7,k,down,0)
+                         for down,ks in [(1,group),(0,group[::-1])] for k in ks)
+    elif kind in ('press','motion','release'):
+        mask=integer('mask',7)
+        if kind=='release' and mask!=0: raise InvalidControl('invalid release')
+        if 'x' not in data or 'y' not in data:raise InvalidControl('missing position')
+        payload=struct.pack('<4sIIff',b'IDPT',mask,1,control_number(data,'x',0,0,1),control_number(data,'y',0,0,1))
+    elif kind=='wheel':
+        payload=struct.pack('<4sffII',b'IDCR',control_number(data,'dy',0,-8,8),control_number(data,'dx',0,-8,8),0,0)
+    else:raise InvalidControl('invalid operation')
+    with bridge.input_lock:
+        if not bridge.send_raw(payload):return False
+        if kind in ('press','release','wheel'):
+            with bridge.lock:
+                n=bridge.frames
+            with (_WS_ROOT/'controls.jsonl').open('a') as file:
+                print(json.dumps(dict(action=kind,frame=n,utc=time.time())),file=file)
+        return True
+'''
+
+def augment(original):
+    src=original.decode('utf8')
+    start=src.index('HTML_PAGE = ')
+    end=src.index('KEY_CODES = ',start)
+    src=src[:start]+'HTML_PAGE = '+repr(HTML)+'\n\n'+SUPPORT+'\n'+src[end:]
+    def once(a,b):
+        nonlocal src
+        if src.count(a)!=1:raise RuntimeError('panel source version mismatch: '+a[:36])
+        src=src.replace(a,b)
+    once('class Handler(BaseHTTPRequestHandler):', '''class Handler(BaseHTTPRequestHandler):
+        def end_headers(self):
+            self.send_header('Cache-Control','no-store')
+            self.send_header('X-Frame-Options','DENY')
+            self.send_header('Referrer-Policy','no-referrer')
+            super().end_headers()
+        def local_view(self):
+            return bool(re.fullmatch(r'(?:localhost|127\\.0\\.0\\.1)(?::[0-9]{1,5})?',self.headers.get('Host','').lower()))''')
+    once('                with bridge.lock:\n                    jpg = bridge.jpeg\n                    wsm_seq = bridge.frames', """                after = self.headers.get("X-WSM-After")
+                with bridge.cond:
+                    if after is not None and after == str(bridge.frames):
+                        bridge.cond.wait_for(lambda: after != str(bridge.frames),timeout=1.25)
+                    jpg = bridge.jpeg
+                    wsm_seq = bridge.frames
+                if after is not None and after == str(wsm_seq):
+                    self.send_response(HTTPStatus.NO_CONTENT)
+                    self.end_headers()
+                    return""")
+    once('        def do_GET(self):' ,'''        def do_GET(self):
+            if not self.local_view() or self.headers.get("Sec-Fetch-Site") in ("cross-site","same-site"):
+                self.send_error(HTTPStatus.FORBIDDEN);return''')
+    once('"frames": bridge.frames,','"frames": bridge.frames, "aqua": phase(),')
+    once('            if not self._same_origin_ok():', '''            if not self.local_view() or not self._same_origin_ok() or not self.headers.get('Origin') or phase() not in ('desktop','manual'):''')
+    a=src.index('                if self.path == "/api/touch":')
+    b=src.index('            except InvalidControl as e:',a)
+    src=src[:a]+'''                if self.path != "/api/hid":
+                    self.send_error(HTTPStatus.NOT_FOUND);return
+                if not deliver(bridge,data):
+                    self.send_error(HTTPStatus.SERVICE_UNAVAILABLE);return
+'''+src[b:]
+    once('MAX_CONTROL_BODY = 1 << 20','MAX_CONTROL_BODY = 1024')
+    return src.encode('utf-8')

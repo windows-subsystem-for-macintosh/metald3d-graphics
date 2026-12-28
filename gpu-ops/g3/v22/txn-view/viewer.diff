@@ -1,0 +1,100 @@
+--- a/viewer.py
++++ b/viewer.py
+@@ -2,7 +2,7 @@
+ """Convert the original touch-only test page into a loopback macOS HID viewer."""
+ HTML = """<!doctype html>
+ <html lang="zh-CN"><head><meta charset="utf-8"><title>WSM · Finder</title>
+-<meta name="viewport" content="width=device-width,initial-scale=1">
++<link rel="icon" href="data:,"><meta name="viewport" content="width=device-width,initial-scale=1">
+ <style>
+ *{box-sizing:border-box}body{margin:0;background:#101318;color:#f4f6f8;font:14px system-ui,sans-serif;display:grid;place-content:center;min-height:100dvh}
+ main{width:min(98vw,calc((100dvh - 95px) * 1.6),1280px)}
+@@ -12,6 +12,10 @@
+ img{display:block;width:100%;height:100%;object-fit:contain;touch-action:none;user-select:none;cursor:default}
+ section:focus-within{outline:2px solid #58c8a6}#veil{position:absolute;inset:0;background:#151e28;display:grid;place-content:center;text-align:center;line-height:2.5}
+ #veil[hidden]{display:none}small{color:#8ddac6}span{font-variant-numeric:tabular-nums}
++main:fullscreen{display:grid;place-items:center;background:#080b0f}
++main:fullscreen header,main:fullscreen footer{display:none}
++main:fullscreen section{width:min(100vw,160dvh);border-radius:0;outline:none}
++@media(max-width:590px){#hint{display:none}footer{justify-content:center}header{font-size:11px}}
+ </style></head>
+ <body><main><header><b>WSM / macOS</b><span id="state">正在连接…</span><button id="full">全屏</button></header>
+ <section><img id="screen" draggable="false" tabindex="0" alt="Mac 桌面"><div id="veil"><b>WSM</b><span id="phase">等待测试来宾启动</span></div></section>
+@@ -19,7 +23,7 @@
+ <div><button data-chord="8,17">新建窗口</button> <button data-chord="10,10">前往文件夹</button> <button data-chord="0,41">Esc</button></div></footer></main>
+ <script>
+ const $=id=>document.getElementById(id), img=$('screen'), veil=$('veil');
+-let enabled=false,held=0,running=false,queue=[],streaming=false;
++let enabled=false,held=0,running=false,queue=[],frameURL='',seen=0;
+ let pos={x:.5,y:.5};
+ const codes={Enter:40,Escape:41,Backspace:42,Tab:43,Space:44,Minus:45,Equal:46,BracketLeft:47,BracketRight:48,Backslash:49,Semicolon:51,Quote:52,Backquote:53,Comma:54,Period:55,Slash:56,Home:74,PageUp:75,Delete:76,End:77,PageDown:78,ArrowRight:79,ArrowLeft:80,ArrowDown:81,ArrowUp:82};
+ for(let i=0;i<26;i++)codes['Key'+String.fromCharCode(65+i)]=4+i;
+@@ -44,6 +48,7 @@
+  pos={x:clamp((e.clientX-rect.left)/rect.width),y:clamp((e.clientY-rect.top)/rect.height)};
+  held=mask;post({kind,mask,...pos});
+ }
++document.addEventListener('fullscreenchange',()=>{if(enabled)img.focus()});
+ function release(){if(held){held=0;post({kind:'release',mask:0,...pos});}}
+ img.onpointerdown=e=>{if(!enabled||!e.isPrimary)return;e.preventDefault();img.focus();img.setPointerCapture(e.pointerId);pointer(e,'press',e.buttons&7)};
+ img.onpointermove=e=>{if(e.isPrimary)pointer(e,'motion',held)};
+@@ -55,16 +60,37 @@
+  post({kind:'chord',key,mods:(e.shiftKey?2:0)|(e.altKey?4:0)|((e.metaKey||e.ctrlKey)?8:0)})};
+ for(const el of document.querySelectorAll('[data-chord]'))el.onclick=()=>{const [mods,key]=el.dataset.chord.split(',').map(Number);img.focus();post({kind:'chord',key,mods})};
+ $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.querySelector('main').requestFullscreen();
+-img.onerror=()=>{streaming=false;};
++// Always decode a complete first frame. MJPEG in a static Finder session
++// can wait forever for the NEXT boundary before painting the current frame.
++const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
++async function watch(){
++ while(true){
++  if(!enabled||document.hidden){await pause(150);continue}
++  let next='';
++  try{
++   const response=await fetch('/frame.jpg',{headers:{'X-WSM-After':String(seen)},cache:'no-store',signal:AbortSignal.timeout(5500)});
++   if(response.status===204)continue;
++   if(!response.ok)throw Error('frame');
++   const seq=Number(response.headers.get('X-WSM-Frame'));
++   if(!Number.isSafeInteger(seq)||seq<1)throw Error('counter');
++   next=URL.createObjectURL(await response.blob());
++   const pending=new Image();pending.src=next;await pending.decode();
++   if(!enabled||pending.naturalWidth!==1280||pending.naturalHeight!==800)throw Error('geometry');
++   const old=frameURL;frameURL=next;next='';img.src=frameURL;seen=seq;img.dataset.frame=seq;
++   if(old)URL.revokeObjectURL(old);
++   veil.hidden=true;
++  }catch(e){if(next)URL.revokeObjectURL(next);await pause(250)}
++ }
++}
++watch();
+ async function poll(){
+  try{
+  const s=await (await fetch('/api/status',{cache:'no-store'})).json();
+  enabled=s.connected&&s.power&&s.frames>0&&['desktop','manual'].includes(s.aqua);
+  $('state').textContent=s.connected?s.width+' × '+s.height+' · 帧 '+s.frames:'等待连接';
+- veil.hidden=enabled;
+- if(enabled&&!streaming){streaming=true;img.src='/stream.mjpg'}
++ if(!enabled){veil.hidden=false;seen=0;}
+  if(!enabled)$('phase').textContent=!s.power?'面板休眠':s.aqua==='submitted'?'正在进入 Finder 桌面…':s.aqua==='waiting'?'正在启动 macOS · 等待自动登录…':'正在连接面板…';
+- }catch(e){enabled=false;streaming=false;veil.hidden=false;$('phase').textContent='连接中断，正在重试…';}
++ }catch(e){enabled=false;seen=0;veil.hidden=false;$('phase').textContent='连接中断，正在重试…';}
+  setTimeout(poll,1000);
+ }
+ poll();
+@@ -130,7 +156,17 @@
+             super().end_headers()
+         def local_view(self):
+             return bool(re.fullmatch(r'(?:localhost|127\\.0\\.0\\.1)(?::[0-9]{1,5})?',self.headers.get('Host','').lower()))''')
+-    once('        def do_GET(self):','''        def do_GET(self):
++    once('                with bridge.lock:\n                    jpg = bridge.jpeg\n                    wsm_seq = bridge.frames', """                after = self.headers.get("X-WSM-After")
++                with bridge.cond:
++                    if after is not None and after == str(bridge.frames):
++                        bridge.cond.wait_for(lambda: after != str(bridge.frames),timeout=1.25)
++                    jpg = bridge.jpeg
++                    wsm_seq = bridge.frames
++                if after is not None and after == str(wsm_seq):
++                    self.send_response(HTTPStatus.NO_CONTENT)
++                    self.end_headers()
++                    return""")
++    once('        def do_GET(self):' ,'''        def do_GET(self):
+             if not self.local_view() or self.headers.get("Sec-Fetch-Site") in ("cross-site","same-site"):
+                 self.send_error(HTTPStatus.FORBIDDEN);return''')
+     once('"frames": bridge.frames,','"frames": bridge.frames, "aqua": phase(),')

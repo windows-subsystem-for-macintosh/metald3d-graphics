@@ -1,0 +1,209 @@
+--- a/kernel/hostlink.cpp
++++ b/kernel/hostlink.cpp
+@@ -12,6 +12,9 @@
+ #include <signal.h>
+ #include <sys/eventfd.h>
+ #include <sys/file.h>
++#include <sys/mman.h>
++#include <sys/syscall.h>
++#include "fileport.h"
+ #include <sys/resource.h>
+ #include <sys/socket.h>
+ #include <sys/stat.h>
+@@ -171,11 +174,51 @@
+ uint32_t g_color_seq = 0;  // under g_lock; 0 until the display is given a colour matrix
+ float g_color_matrix[9] = {};  // under g_lock
+ // A client of the panel link: the app that shows the panel, a tool beside it (tools/panel.py).
++// WSM: the receiver can read but cannot resize or acquire a writable mapping.
++// The producer only reuses a slot after an exact fence-ticket acknowledgment.
++constexpr size_t kFrameSlot=1280u*800u*8u;
++constexpr unsigned kFrameSlots=3;
++struct PanelRing {
++  uint8_t* pages=nullptr;
++  ~PanelRing(){ if(pages) munmap(pages,kFrameSlot*kFrameSlots); }
++  bool publish(int socket_fd) {
++    if(pages)return true;
++    const int file=static_cast<int>(syscall(SYS_memfd_create,"wsm-display",3)); // CLOEXEC|ALLOW_SEALING
++    if(file<0)return false;
++    const int high=fcntl(file,F_DUPFD_CLOEXEC,fileport::kPrivate);
++    close(file);
++    if(high<0)return false;
++    bool ok=false;
++    const size_t size=kFrameSlot*kFrameSlots;
++    if(ftruncate(high,size)==0){
++      void* map=mmap(nullptr,size,PROT_READ|PROT_WRITE,MAP_SHARED,high,0);
++      if(map!=MAP_FAILED){
++        pages=static_cast<uint8_t*>(map);
++        if(fcntl(high,F_ADD_SEALS,F_SEAL_GROW|F_SEAL_SHRINK|F_SEAL_FUTURE_WRITE|F_SEAL_SEAL)==0){
++          uint32_t msg[4]={0x464d4449u,kFrameSlots,static_cast<uint32_t>(kFrameSlot),2}; // IDMF
++          iovec iov{msg,sizeof msg};
++          alignas(cmsghdr) char ctl[CMSG_SPACE(sizeof(int))]={};
++          msghdr hdr{};
++          hdr.msg_iov=&iov;hdr.msg_iovlen=1;hdr.msg_control=ctl;hdr.msg_controllen=sizeof ctl;
++          auto* c=CMSG_FIRSTHDR(&hdr);
++          c->cmsg_level=SOL_SOCKET;c->cmsg_type=SCM_RIGHTS;c->cmsg_len=CMSG_LEN(sizeof(int));
++          memcpy(CMSG_DATA(c),&high,sizeof high);
++          ok=sendmsg(socket_fd,&hdr,MSG_NOSIGNAL)==sizeof msg;
++        }
++      }
++    }
++    close(high);
++    return ok;
++  }
++};
+ struct PanelClient {
+   int fd;
+   bool gone = false;  // its connection ended (under g_lock)
+   bool sample_clock = false;  // a client on another clock asked for a time sample
+   bool host_shown = true;  // it takes the pictures the GPU's host shows itself too (under g_lock)
++  bool shared_frames = false;
++  uint32_t tickets[kFrameSlots]={};
++  bool raw = false;  // IDRW opt-in; the client owns downstream colour conversion
+   bool wants_cursor = false;  // opted into 'IDCB'/'IDCP' via 'IDCU' (under g_lock)
+   bool wants_color = false;  // opted into 'IDCX' via 'IDCO' (under g_lock)
+ };
+@@ -355,6 +398,26 @@
+       client->host_shown = w[0] == 0;
+       pthread_mutex_unlock(&g_lock);
+       continue;
++    } else if (magic == 0x57524449u) {  // IDRW v1 (20 bytes)
++      pthread_mutex_lock(&g_lock);
++      if(!client->raw && w[0]==2){
++        int domain=0;socklen_t size=sizeof domain;
++        client->shared_frames=getsockopt(fd,SOL_SOCKET,SO_DOMAIN,&domain,&size)==0 &&
++          domain==AF_UNIX && peer_is_self(fd);
++      }
++      client->raw = client->shared_frames || w[0]==1;
++      pthread_cond_broadcast(&g_cond);
++      pthread_mutex_unlock(&g_lock);
++      continue;
++    } else if(magic==0x4b414449u){ // IDAK: slot, ticket, reserved, reserved
++      pthread_mutex_lock(&g_lock);
++      if(client->shared_frames && w[0]<kFrameSlots && w[1] && !w[2] && !w[3] &&
++         client->tickets[w[0]]==w[1]){
++        client->tickets[w[0]]=0;
++        pthread_cond_broadcast(&g_cond);
++      }
++      pthread_mutex_unlock(&g_lock);
++      continue;
+     } else if (magic == kCursorOptInMagic) {
+       pthread_mutex_lock(&g_lock);
+       client->wants_cursor = w[0] != 0;
+@@ -403,7 +466,33 @@
+ 
+ uint64_t now_ms() { return now_us() / 1000ULL; }
+ 
+-// Reads the picture into `out` as RGBA. Returns a hash of it, or 0 if there is none.
++// Return an independent, row-tight snapshot. Preserve front_lock's cpu_reads
++// synchronization and release its hold before doing socket or D3D12 work.
++bool scan_native(std::vector<uint8_t>* out, uint32_t* hdr,uint8_t* slot=nullptr) {
++  auto lock = g_scanout_lock.load();
++  auto unlock = g_scanout_unlock.load();
++  Picture p{};
++  if (!lock || !unlock || !lock(&p)) return false;
++  const size_t row = size_t(p.width) * (p.rgba16f ? 8u : 4u);
++  if (!p.pixels || p.width != 1280 || p.height != 800 || p.bytes_per_row < row) {
++    unlock();
++    return false;
++  }
++  if(!slot){out->resize(row * p.height);slot=out->data();}
++  if (p.bytes_per_row == row) {
++    memcpy(slot, p.pixels, row * p.height);
++  } else {
++    for (unsigned y = 0; y < p.height; y++)
++      memcpy(slot + y * row, p.pixels + y * p.bytes_per_row, row);
++  }
++  unlock();
++  hdr[0] = p.rgba16f ? 0x48464449u : 0x424e4449u; // IDFH (RGhA), IDNB (BGRA)
++  hdr[1] = p.width;
++  hdr[2] = p.height;
++  return true;
++}
++
++// Legacy IDFB output: leave non-opted-in clients unchanged.
+ uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
+   auto lock = g_scanout_lock.load();
+   auto unlock = g_scanout_unlock.load();
+@@ -500,6 +589,8 @@
+   std::vector<uint8_t> out;
+   uint64_t sent_hash = 0;
+   ScanPacer pacer;
++  PanelRing ring;
++  uint32_t serial=0;
+   int sent_power = -1;
+   uint32_t sent_brightness = 0;
+   auto changed_led = [&]() {
+@@ -523,6 +614,9 @@
+     bool power_changed = false;
+     int sensor = 0;
+     bool cursor_img = false;
++    bool raw = false;
++    unsigned free_slot=kFrameSlots;
++    uint32_t ticket=0;
+     bool cursor_pos_changed = false;
+     bool color_changed = false;
+     float color[9];
+@@ -541,7 +635,14 @@
+       if (gone || power_changed || client.sample_clock || sensor || cursor_img || cursor_pos_changed ||
+           color_changed || changed_pad() != kGamepads || changed_led() != kKeyboards) break;
+ 
+-      if (g_changes == seen) {
++      if(client.shared_frames){
++        free_slot=kFrameSlots;
++        for(unsigned i=0;i<kFrameSlots;i++){
++          const unsigned next=(serial+i)%kFrameSlots;
++          if(client.tickets[next]==0){free_slot=next;break;}
++        }
++      }
++      if (g_changes == seen || (client.shared_frames && free_slot==kFrameSlots)) {
+         pthread_cond_wait(&g_cond, &g_lock);
+         continue;
+       }
+@@ -561,6 +662,11 @@
+         until.tv_nsec = static_cast<long>((until.tv_nsec + rem_ns) % 1000000000ULL);
+         pthread_cond_timedwait(&g_cond, &g_lock, &until);
+         continue;
++      }
++      if(client.shared_frames){
++        if(serial>=0x3fffffffu){gone=true;break;}
++        ticket=(++serial<<2)|free_slot;
++        client.tickets[free_slot]=ticket;
+       }
+       scan_cap_fps = cap_fps;
+       seen = g_changes;
+@@ -643,6 +749,7 @@
+         p.send_lights = false;
+       }
+     }
++    raw = client.raw;
+     pthread_mutex_unlock(&g_lock);
+     if (gone) break;
+     if (hdr[0] && hdr[0] != kCursorImageMagic) {
+@@ -658,6 +765,27 @@
+     }
+     pacer.note_scan(now_us(), scan_cap_fps);
+     uint32_t w = 0, h = 0;
++    if(ticket){
++      if(!ring.publish(fd))break;
++      uint8_t* slot=ring.pages+free_slot*kFrameSlot;
++      if(scan_native(&out,hdr,slot)){
++        // IDs carry no pointers. Each ticket includes the slot, not the swap id.
++        hdr[0]=hdr[0]==0x48464449u?0x484d4449u:0x424d4449u; // IDMH or IDMB
++        hdr[3]=ticket;
++        std::atomic_thread_fence(std::memory_order_release);
++        if(!write_all(fd,hdr,sizeof hdr))break;
++      }else{
++        pthread_mutex_lock(&g_lock);
++        client.tickets[free_slot]=0;
++        pthread_mutex_unlock(&g_lock);
++      }
++      continue;
++    }
++    if (raw && scan_native(&out, hdr)) {
++      hdr[3] = seen;
++      if (!write_all(fd, hdr, sizeof hdr) || !write_all(fd, out.data(), out.size())) break;
++      continue;
++    }
+     uint64_t hash = scan(&out, &w, &h);
+     if (!hash || hash == sent_hash) continue;  // nothing to show, or the same picture again
+     sent_hash = hash;

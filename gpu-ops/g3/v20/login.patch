@@ -1,0 +1,32 @@
+diff --git a/kernel/trap.cpp b/kernel/trap.cpp
+--- a/kernel/trap.cpp
++++ b/kernel/trap.cpp
+@@ -12,6 +12,7 @@
+ #include "commpage.h"
+ #include "darwin.h"
+ #include "gen/trap_names.inc"
++#include "ipc.h"
+ #include "log.h"
+ #include "signals.h"
+ #include "proc.h"
+@@ -96,7 +97,20 @@
+          (unsigned long long)x[0], (unsigned long long)x[1], (unsigned long long)x[2],
+          (unsigned long long)x[3], (unsigned long long)x[4], (unsigned long long)x[5]);
+     if (log_on(Log::kTrap) && log_on(Log::kCaller)) log_frames(c.th ? c.th->host_tid : 0, uc);
++    // Preserve the existing trap result. Match the request's scalar arguments
++    // (mach.cpp: mach_msg2), without enabling payload or guest stderr tracing.
++    uint32_t ticket = 0;
++    if (n == gen::M_mach_msg2_trap && log_on(Log::kIpc) && (a[1] & 3) == 3 &&
++        (a[4] >> 32) == 32006 && !strcmp(ipc::ipc_proc_name(), "loginwindow")) {
++      static std::atomic<uint32_t> calls{0};
++      const auto i = calls.fetch_add(1, std::memory_order_relaxed);
++      if (i < 64) ticket = i + 1;
++      if (ticket) logf("login15 begin pid=%d tid=%d n=%u", proc::self_pid(),
++                       c.th ? c.th->host_tid : 0, ticket);
++    }
+     uint64_t kr = mach(c, n, a);
++    if (ticket) logf("login15 end pid=%d tid=%d n=%u kr=%llu", proc::self_pid(),
++                     c.th ? c.th->host_tid : 0, ticket, (unsigned long long)kr);
+     ILOG(kTrap, "[%d] mach %s(%#llx, %#llx, %#llx, %#llx) = %#llx", c.th ? c.th->host_tid : 0,
+          mach_name(n), (unsigned long long)a[0], (unsigned long long)a[1],
+          (unsigned long long)a[2], (unsigned long long)a[3], (unsigned long long)kr);

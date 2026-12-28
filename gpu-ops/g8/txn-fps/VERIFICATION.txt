@@ -1,0 +1,43 @@
+Modified parser start_desktop.py: --hz accepted 90/120; --schedule and --experiment. The kernel maximum is set by a separate source patch, not by the parser test.
+Original source /mnt/d/WSM/gpu-ops/g3/v25/start_desktop.py 4ac7fe4864ad66fbda0d71cdf1b1ea568ed9bafe42246db303942f1b1c0dc052 Modified source /mnt/d/WSM/gpu-ops/g3/v26/start_desktop.py fcdce924d78567490eeda0862a0b58ad87ad74291d28c108181ceeffa8e37c6a
+BASELINE cmd ['/usr/bin/python3', '-B', 'start_desktop.py', '--renderer', 'hardware', '--scanout', 'adreno', '--preset', 'compact', '--hz', '120', '--check'] cwd /mnt/d/WSM/gpu-ops/g3/v25 exit 2 stdout b'' stderr b'usage: start_desktop.py [-h]\n                        [--attach RUN_ID | --manual | --check | --finish RUN_ID | --stats [SECONDS]]\n                        [--renderer {reference,observe,inspect,stock,lab,training,adaptive,hardware,verify}]\n                        [--scanout {adreno,cpu,legacy}]\n                        [--hz {15,24,30,45,60}] [--workers {4,6,8,10,12,16}]\n                        [--transport {ring,socket}]\n                        [--preset {default,core,balanced,compact}]\n                        [--renderbox-gpu] [--demo] [--benchmark]\nstart_desktop.py: error: argument --hz: invalid choice: 120 (choose from 15, 24, 30, 45, 60)\n'
+MODIFIED cmd ['/usr/bin/python3', '-B', 'start_desktop.py', '--renderer', 'hardware', '--scanout', 'adreno', '--preset', 'compact', '--hz', '120', '--check'] cwd /mnt/d/WSM/gpu-ops/g3/v26 exit 0 stdout b'Renderer: hardware | Scanout: adreno | transfer: ring | refresh cap: 120 | CPU workers: 6\nMetalD3D: hardware | 126 shader variants | 5 qualified pairs | 1123fe7eff14fa9c\nMesa v26 scheduling=7 | adapter=721163d814535fad\nOffline patch and package checks passed. 4213908 bytes SHA256 f5f8dd7207774ac251ac4c74ca9800d65770fa0b68a2feed8c20eb4a1dee6f4a\n' stderr b''
+RESTORE cmd ['/mnt/d/WSM/gpu-ops/g8/txn-fps/ROLLBACK.sh', '/mnt/d/WSM/gpu-ops/g8/txn-fps/tmpnk2drqrg/start_desktop.py'] cwd /mnt/d/WSM/gpu-ops/g8/txn-fps exit 0 stdout b'' stderr b''
+ROLLBACK cmd ['/usr/bin/python3', '-B', 'start_desktop.py', '--renderer', 'hardware', '--scanout', 'adreno', '--preset', 'compact', '--hz', '120', '--check'] cwd /mnt/d/WSM/gpu-ops/g8/txn-fps/tmpnk2drqrg exit 2 stdout b'' stderr b'usage: start_desktop.py [-h]\n                        [--attach RUN_ID | --manual | --check | --finish RUN_ID | --stats [SECONDS]]\n                        [--renderer {reference,observe,inspect,stock,lab,training,adaptive,hardware,verify}]\n                        [--scanout {adreno,cpu,legacy}]\n                        [--hz {15,24,30,45,60}] [--workers {4,6,8,10,12,16}]\n                        [--transport {ring,socket}]\n                        [--preset {default,core,balanced,compact}]\n                        [--renderbox-gpu] [--demo] [--benchmark]\nstart_desktop.py: error: argument --hz: invalid choice: 120 (choose from 15, 24, 30, 45, 60)\n'
+Restored SHA256 4ac7fe4864ad66fbda0d71cdf1b1ea568ed9bafe42246db303942f1b1c0dc052
+REAPPLY cmd ['git', 'apply', '/mnt/d/WSM/gpu-ops/g8/txn-fps/start_desktop.diff'] cwd /mnt/d/WSM/gpu-ops/g8/txn-fps/tmpnk2drqrg exit 0 stdout b'' stderr b''
+Reconstruction SHA256 fcdce924d78567490eeda0862a0b58ad87ad74291d28c108181ceeffa8e37c6a
+APPLY_KERNEL cmd ['git', 'apply', '/mnt/d/WSM/gpu-ops/g3/v26/refresh.patch'] cwd /mnt/d/WSM/gpu-ops/g8/txn-fps/tmpmdb9yjnw exit 0 stdout b'' stderr b''
+Kernel source hash before,after 209dd90bd6b48a8f7e8bf1ed67f963afd84adcfe9af9c2ff9dbd2293b90c0862 22692f8bbb3dfa48579bad935ef3ca30c476cb9d6fcc2297b2405828d35f82e0
+file /mnt/d/WSM/gpu-ops/g3/v25/start_desktop.py 4ac7fe4864ad66fbda0d71cdf1b1ea568ed9bafe42246db303942f1b1c0dc052
+file /mnt/d/WSM/gpu-ops/g3/v26/start_desktop.py fcdce924d78567490eeda0862a0b58ad87ad74291d28c108181ceeffa8e37c6a
+file /mnt/d/WSM/gpu-ops/g8/txn-fps/start_desktop.diff 745df53ae366e4ec249dc3ba3fff7551c72f4d3367f4cbf9c8c2dc0a117c3fd6
+file /mnt/d/WSM/gpu-ops/g8/txn-fps/ROLLBACK.sh 52f1c4170266f77625f19d333f4a8c6a5877d99c05d9aa96641c9195d428f27b
+file /mnt/d/WSM/WSM-MetalD3D-Fast.cmd cf51ffad04bcb2cc5b3192bfbba0b0e5065fd21b338f7a11df8d72866a96d8e0
+file /mnt/d/WSM/WSM-MetalD3D.cmd f73154ded25aa56e17207ed9fdea9c2bfdfda0f7e1c8b816c30fe9ab23416831
+file /mnt/d/WSM/gpu-ops/g3/v26/runner.py a31d083e990f3a264c7c18675afe6686b604f6b2460f0b1430c30f0cb9f261b3
+file /mnt/d/WSM/gpu-ops/g3/v26/launch_wsl.py be9b979edbbf6618c5c8831f5398527ae6bbd2069a903f7ab48d628c01832d69
+file /mnt/d/WSM/gpu-ops/g3/v26/stage.py fab387f055a98f2df5bd11e886722994d5a51a09e46af5445b6354fe3d1c8e54
+file /mnt/d/WSM/gpu-ops/g3/v26/refresh.patch d4d403f87334618e3831a6631413eff3ac83dda07a4941336d251a1ee15e0810
+file /mnt/d/WSM/gpu-ops/g8/build/lvp-perf.so 721163d814535fad83c703e3139e2227f0b60027d0ad643ef2edcf213f2c0501
+file /mnt/d/WSM/gpu-ops/g8/build/lvp-trace.so eafc1c2398a3cba4d706fc6e35a46114b9c0c1d1e4e75c3230554f90948e58e5
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-125309-5fe7e5/status.json d7bc8c17d2eeb1de8ea7ca470098e84a7847414ebdb3967925d5e66732cef263
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-125309-5fe7e5/render.log b653c1d2972ef10a5dc7536694d5b5e89cb1f95ce9945d6a986bc6fa15f5281d
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-125309-5fe7e5/continuity.json c019136e5cc517522ac07288eff574b4f821fe15472c7b138bac1d0365bd645e
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-125309-5fe7e5/sixty-calc-verified.json cf68847aba180721e694c8c93eacd782b771597c5c9ba4424a4b4e660b6b19ec
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-125309-5fe7e5/sixty-frame-verified.json 0f193669b0f6695f03dabe7d353afef2a5350e4a2c932f369506307d6902b98c
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-125309-5fe7e5/sixty-light-verified.json c52bac202be421b0a97ed84c6137aaa97db06d837935f722f19db0a59a6e9e3a
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-125309-5fe7e5/sixty-touch-verified.json 057da77db85c98c5f192bb1ed2bd078bafbfafd5849c5c2dc2d7d179020d0394
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-125309-5fe7e5/sixty-web-verified.json d3a9e22f4d661bf6916dc487547347e262313228d0502b684e7c5b792afe9243
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-125309-5fe7e5/sixty-width-verified.json 56056624a31f017c5c4abb87202d9e0d00deb4d857ef7d86804fc9c63f6305ba
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-130734-4381ba/status.json 0e349e0ae7dc1e4d40d0470f93f56c9cf51936e3e136d124fb8e184bc00e6d0f
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-130734-4381ba/render.log 80bc536ef4f305a8bd9211cc97e2df606cbfe775948dff890e96ae052f541128
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-130734-4381ba/continuity.json 7ff75214a699fa8b16af37ddffb110f8262c10daf48ab7eea4a5e0fe82b6763d
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-132452-b20596/status.json 6774fc3b10da4e08f1cbae7797f5785738b191ac5a79cd5f5d854daa6c247f04
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-132452-b20596/render.log 5e17c16ba9346a738b599ad1c476f1668e3a1a33227b81520255d3e4796748d5
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-132452-b20596/continuity.json 454761b5ca81be816fc2a85bc2eee994e7181722de9d4577bbbfda2664380c1c
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-133759-46db8f/status.json d7bdbcf2e5920887e39840dcba1720a05a6c3ee49bb3e0c14d966c96151fac59
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-133759-46db8f/render.log 48ab8bda93b71704371fb7e9ff250904c1c16143be428588d25abe5fdaaa1f7a
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-133759-46db8f/continuity.json c8a3d781e5589b3f58936168d7363efc16b116b12437c43a82d68c0bdae69617
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-134528-6613b0/status.json 3ea235b6079f1c21b88ad07f132138f2ce6ed520e35f7c069df2db99cbccb997
+Hardware evidence /mnt/d/WSM/wsm-logs/wsm-g3-v26-20261227-134528-6613b0/render.log 23c5a8078d2099e4a770ecc05410ae4522bf50466a36cb0b8c328d6129211a1e

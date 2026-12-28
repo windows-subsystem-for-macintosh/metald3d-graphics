@@ -1,0 +1,144 @@
+--- a/runner.py
++++ b/runner.py
+@@ -29,7 +29,7 @@
+ 
+ def announce(s):
+     with contextlib.suppress(OSError):
+-        print("WSM22:", s, flush=True)
++        print("WSM24:", s, flush=True)
+ 
+ 
+ def sha256(file):
+@@ -67,7 +67,9 @@
+     check(result.count(b"if a > 720:")==1, "unexpected size filter")
+     result=result.replace(b"if a > 720:", b"if a > 1280:").replace(b"quality=82", b"quality=94")
+     from viewer import augment
++    from panel_accel import install
+     result=augment(result)
++    if os.environ.get('WSM_SCANOUT')!='legacy':result=install(result)
+     compile(result, WEB, 'exec')
+     return result
+ 
+@@ -112,14 +114,14 @@
+ 
+ 
+ def build(folder, image):
+-    prev=folder.parent/'wsm-g3-v17-20261227-001852-a8e776'
++    prev=folder.parent/'wsm-g3-v24-20261227-021205-6de2ce'
+     def sources(d):
+         return {k:v for k,v in json.loads((d/'inputs.json').read_bytes())['files'].items() if k.startswith('src/')}
+-    if (prev/'build/ikernel').is_file() and sha256(prev/'build/ikernel')=='261eab5ace62923697a7e4aa8567dfbf4e4224eb7ae5c4c0ee5e301d85e20e58' and sources(folder)==sources(prev):
+-        announce('same source, reusing verified v17 build')
++    if (prev/'build/ikernel').is_file() and sha256(prev/'build/ikernel')=='6dd5f11c22a798de1b24e8035a23511bd10df88deaf20ffd28632e34d73ab168' and sources(folder)==sources(prev):
++        announce('same source, reusing verified v24 build')
+         (folder/'build').mkdir()
+         shutil.copy2(prev/'build/ikernel',folder/'build/ikernel')
+-        check(sha256(folder/'build/ikernel')=='261eab5ace62923697a7e4aa8567dfbf4e4224eb7ae5c4c0ee5e301d85e20e58','copy mismatch')
++        check(sha256(folder/'build/ikernel')=='6dd5f11c22a798de1b24e8035a23511bd10df88deaf20ffd28632e34d73ab168','copy mismatch')
+     else:
+         announce('compiling ikernel from isolated source')
+         with (folder/'build.txt').open('xb') as log:
+@@ -130,17 +132,33 @@
+     with kernel.open('rb') as fp:
+         header = fp.read(20)
+     check(header.startswith(b'\x7fELF\x02\x01') and header[18:20] == b'\xb7\x00', 'not AArch64 ELF')
+-    web = folder/'web-panel.py'
++    web = folder/'web-panel.py' 
+     original = subprocess.check_output(['docker', 'run', '--rm', '--pull=never', '--network', 'none',
+                                         '--entrypoint', 'cat', image, WEB], timeout=90)
+     web.write_bytes(panel_with_seq(original))
+     mounts = ['--mount', f'type=bind,src={folder}/autologin.py,dst=/opt/wsm/autologin.py,readonly']
++    for fn in ['panel.dxil','libwsm_panel.so','panel_accel.py','check-scanout']:
++        if fn=='check-scanout':(folder/fn).chmod(0o700)
++        mounts.extend(['--mount',f'type=bind,src={folder}/{fn},dst=/opt/wsm/{fn},readonly'])
+     for src, dst in [(kernel, GUEST_KERNEL), (web, WEB)]:
+         mounts.extend(['--mount', f'type=bind,src={src},dst={dst},readonly'])
+     digests = old.docker('run', '--rm', '--pull=never', '--network', 'none', *mounts,
+                          '--entrypoint', 'sha256sum', image, GUEST_KERNEL, WEB)
+     check([s.split()[0] for s in digests.splitlines()] == [sha256(kernel), sha256(web)],
+           'container bind verification failed')
++    if os.environ['WSM_SCANOUT']=='legacy':return mounts
++    for lib in [Path('/usr/lib/wsl/lib'),*sorted(Path('/usr/lib/wsl/drivers').glob('qcdx8280.inf_arm64_*'))]:
++        if lib.is_dir() and not lib.is_symlink():
++            mounts.extend(['--mount',f'type=bind,src={lib},dst={lib},readonly'])
++    if os.environ['WSM_SCANOUT']=='adreno':
++        check(Path('/dev/dxg').is_char_device(),'WSL dxg missing')
++        mounts.extend(['--device','/dev/dxg:rw'])
++        with (folder/'selftest.txt').open('xb') as o:
++            subprocess.run(['docker','run','--rm','--pull=never','--network','none',*mounts,
++                        '--entrypoint','/opt/wsm/check-scanout',image,'/opt/wsm/panel.dxil','32'],
++                        check=True,stdout=o,stderr=subprocess.STDOUT,timeout=45)
++        check('ADRENO_PASS' in (folder/'selftest.txt').read_text(),'failed hardware check')
++        announce('Adreno hardware scanout self-test passed')
+     return mounts
+ 
+ 
+@@ -161,7 +179,7 @@
+ 
+ def monitor(folder, cid, pump, attached, cap):
+     start = time.monotonic()
+-    early = False
++    early = True
+     schedule = collections.deque([(11, 'snapshot'), (17, 'loginwindow'), (21, 'WindowServer'), (25, 'tccd'),
+                                   (62, 'trustd'), (70, 'loginwindow'), (76, 'WindowServer'),
+                                   (82, 'tccd'), (94, 'snapshot'), (165, 'snapshot'), (245, 'snapshot'), (370, 'snapshot')])
+@@ -179,6 +197,7 @@
+             else:
+                 time.sleep(0.15)
+                 continue
++            if target!='snapshot':continue
+             rows = sample(cid, target)
+             item = dict(seconds=round(t, 3), target=target, trigger=pump.early.is_set(), processes=rows)
+             print(json.dumps(item), file=out, flush=True)
+@@ -199,10 +218,12 @@
+ def boot(folder, image, mounts, state):
+     idle()
+     archive(folder, image, 'prior')
+-    flags = "--log frames,ipctrace --only loginwindow,WindowServer,tccd,trustd"
++    flags = "--log frames --only WindowServer"
+     flags += ''.join(' --system-env '+v+'=1' for v in old.ENV)
+-    env = ["WSM_PROFILE=macos", "WSM_GPU=lavapipe", "WSM_SURFACE_RAM=1024",
+-           "WSM_PANEL=1280x800@128", "IDROID_REFRESH=15", "IDROID_ARGS="+flags]
++    if os.environ['WSM_XFER']=='ring' and os.environ['WSM_SCANOUT']!='legacy':
++        flags += ' --panel-socket /tmp/wsm24.sock'
++    env = ["WSM_XFER="+os.environ['WSM_XFER'],"WSM_PROFILE=macos", "WSM_GPU=lavapipe", "LP_NUM_THREADS="+os.environ["LP_NUM_THREADS"], "WSM_SURFACE_RAM=1024",
++           "WSM_PANEL=1280x800@128", "IDROID_REFRESH="+os.environ["WSM_HZ"],"WSM_SCANOUT="+os.environ["WSM_SCANOUT"], "IDROID_ARGS="+flags]
+     old.check_idle(old.COPY)
+     check(old.helper(image, 'check')['isolated'], 'lost v10 isolation')
+     refvol = 'wsm-macos-data'
+@@ -278,8 +299,10 @@
+     summary = summarize(folder)
+     summary.update(panel=panel, stream=dict(pump.stats))
+     summary['ipc_capture_warning'] |= bool(pump.stats['over_limit'] or pump.stats['invalid_ipc'])
+-    summary['sampling_warning'] = (not state['sampling']['single_processes'] or
+-                                   any(state['sampling']['sent'].get(k) != 2 for k in old.SERVERS))
++    summary['tracing']='frame-only; no ipc trace or thread dumps in performance mode'
++    summary['ipc_capture_warning']=None
++    summary['successful_32006']=None
++    summary['sampling_warning']=None
+     save(folder/'summary.json', summary)
+     state.update(candidate_pair=bool(panel['candidate_pair']) and verified.returncode == 0,
+                  first_jpeg=bool(panel['first_jpeg']), login_returns=summary['successful_32006'],
+@@ -291,13 +314,21 @@
+     state.update(login_attempts=gate['attempts'],desktop=gate['phase']=='desktop')
+     if state['desktop']:
+         check(sha256(folder/'panel/desktop.jpg')==gate['desktop_sha256'],'desktop capture mismatch')
++    if os.environ['WSM_SCANOUT']!='legacy':
++        final=json.loads((folder/'panel/scanout.jsonl').read_text().splitlines()[-1])
++        state['scanout']=final
++        check(final['published']>0 and not final['errors'],'no native scanout')
++        if os.environ['WSM_SCANOUT']=='adreno':
++            check(final['calls']==final['submits'] and final['gpu_ms']>0 and final['tick_freq']>0,'no D3D12 timing')
++        if os.environ['WSM_XFER']=='ring':
++            check(final['shared']==final['calls'] and final['shared']>0,'frame transport mismatch')
+     return 0 if state['desktop'] and state['finder_samples'] and state['dock_samples'] else 2
+ 
+ 
+ def main(folder, action):
+     import fcntl
+     os.umask(0o077)
+-    state = dict(exit=1, phase='preflight', run=folder.name)
++    state = dict(exit=1, phase='preflight', run=folder.name,scanout_mode=os.environ['WSM_SCANOUT'],refresh=int(os.environ['WSM_HZ']))
+     with (folder.parent/'.wsm-g3-v15.lock').open('a') as lock:
+         try:
+             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

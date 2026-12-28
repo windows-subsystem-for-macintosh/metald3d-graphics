@@ -1,0 +1,53 @@
+--- a/kernel/bsd_lock.h
++++ b/kernel/bsd_lock.h
+@@ -12,6 +12,7 @@
+ struct LockMeta {
+   bool called = false;
+   int type = -1;
++  long long start = -1, len = -1;
+   int host_error = -1;
+ };
+ 
+--- a/kernel/bsd_lock.cpp
++++ b/kernel/bsd_lock.cpp
+@@ -25,6 +25,7 @@
+   // Darwin's struct flock: start, len, pid, type (1 read, 2 unlock, 3 write), whence.
+   struct DFlock { int64_t start, len; int32_t pid; int16_t type, whence; } df;
+   if (!copy_in(&df, arg, sizeof df)) return Sys::fail(d::EFAULT_);
++  if (meta) { meta->start = df.start; meta->len = df.len; }
+   if (meta) meta->type = df.type >= 1 && df.type <= 3 ? df.type : 0;
+   struct flock64 lf {};
+   // An unknown type must never become an unlock. XNU also accepts
+--- a/kernel/bsd.cpp
++++ b/kernel/bsd.cpp
+@@ -3748,6 +3748,30 @@
+       if (!fs15::enabled()) return do_fcntl(a, nullptr);
+       LockMeta meta;
+       Sys r = do_fcntl(a, &meta);
++      if (meta.called) {
++        static std::atomic<unsigned> sample_count{0};
++        int fd = static_cast<int>(a[0]);
++        if (sample_count.fetch_add(1) < 320) {
++          char guest[path::kMax] = {};
++          struct stat st{};
++          if (fd_guest_path(fd, guest) && fstat(fd, &st) == 0) {
++            std::string_view v(guest);
++            int kind = v.ends_with("-shm") ? 1 : v.ends_with("-wal") ? 2 :
++                       v.ends_with(".sqlite3") ? 3 : v.ends_with(".db") ? 4 :
++                       v.ends_with(".sqlite") ? 5 : 0;
++            int zone = v.starts_with("/System/Library/") ? 1 :
++                       v.starts_with("/private/var/") ? 2 : v.starts_with("/Library/") ? 3 :
++                       v.starts_with("/usr/") ? 4 : v.starts_with("/System/") ? 5 : 0;
++            int db = v.find("TrustStore") != v.npos ? 1 : v.find("valid") != v.npos ? 2 :
++                     v.find("ocsp") != v.npos ? 3 : v.find("pinning") != v.npos ? 4 :
++                     v.find("trust") != v.npos ? 5 : v.find("cert") != v.npos ? 6 : 0;
++            logf("lock16 tid=%d fd=%d kind=%d zone=%d db=%d sealed=%d file=%llu start=%lld len=%lld cmd=%d type=%d err=%d",
++                 gettid(), fd, kind, zone, db, d::is_macos_sealed_guest_path(guest) ? 1 : 0,
++                 static_cast<unsigned long long>(st.st_ino), meta.start, meta.len,
++                 static_cast<int>(a[1]), meta.type, r.err);
++          }
++        }
++      }
+       return fs15::report(r, meta.called ? fs15::Lock : fs15::Fcntl, static_cast<int>(a[0]),
+                           static_cast<int>(a[1]), meta.type, -1, meta.host_error);
+     }

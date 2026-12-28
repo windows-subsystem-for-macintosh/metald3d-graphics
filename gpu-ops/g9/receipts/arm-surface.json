@@ -1,0 +1,12 @@
+{
+  "stdout": "adapter=Qualcomm(R) Adreno(TM) 8cx Gen 3 hardware=1 output=offscreen format=BGRA8 size=1280x800 mode=pattern\r\nPASS Present=0 occluded=0 readbacks=4 matched_bytes=16384000\r\n",
+  "stderr": "",
+  "exit": 0,
+  "sha256": "603eef41b415c0d60d13be4d0860d26626cdd7bd7f375834d3d1a3e5b727961f",
+  "arch": "ARM64",
+  "args": [
+    "--matebook",
+    "--self-test",
+    "--offscreen"
+  ]
+}

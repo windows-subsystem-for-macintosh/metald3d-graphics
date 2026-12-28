@@ -1,0 +1,522 @@
+diff --git a/docs/WSM.md b/docs/WSM.md
+index f547b40..8cf9064 100644
+--- a/docs/WSM.md
++++ b/docs/WSM.md
+@@ -99,3 +99,13 @@ printf 'pkg-local\n' > build/wsm/CURRENT
+ ## Limits
+ 
+ The live path is not a general Metal implementation. It is intentionally narrower than the offline fixture tests. It accepts selected single-sample BGRA8/RGBA8 triangle draws. Active rendering declines feedback hazards, unsupported compute, tessellation, multiple color attachments, depth/stencil and unrecognized side effects. Single-coverage snapshots in verification mode do not imply ordered fragment interlock support. Missing cache entries or compiler failures must always leave an original software path. Application coverage and speedups must be measured rather than inferred from the offline test suite.
++
++## Compact variant (uniform-mip branch)
++
++This branch is an optional small-window profile for the prepared WSM launcher, selected by --preset compact. The formerly measured balanced package remains independent. Rebuild the renderer, binding metadata and on-device translator together. An old plan without a level proof is still valid. Never ship a local shader bank with the code.
++
++- Descriptor slots retain only the fact that an unused pair was explicitly initialized in the same persistent heap. Any live resource is rebound, including when an address repeats. A partial alias into the current target is declined. No scheduling across a host barrier, timestamp or external synchronization event is added.
++- The compiler can append a binding hint for a fragment SRV if every access is an explicit SampleLevel using the same known float32 constant-buffer component. This does not rewrite the HLSL. The host checks the value on each draw: exact finite integer, in range, point mip selection, matching spatial filters, no bias or anisotropy. A one-level view at that level, with LOD clamped to zero, reads the same image. Other cases keep the entire view. The full address-range hazard checks still apply after specialization.
++- Newly encountered shaders retain the pixel qualification gate. A separate rolling cost vote discourages starting a standalone GPU submission for a small textured pass when the measured device path is repeatedly slower. A late draw may still join work on the same surface. Deferred draws run on software, never count as hardware and still advance the periodic reference-check schedule. Use --renderer hardware to reproduce the fixed rules alone, without on-device learning.
++
++The policy's thresholds are starting points for this installation, not application names. Observe actual retired draws and visible frames, not the size of an allowlist.
+diff --git a/runtime/wsm/adaptive.hpp b/runtime/wsm/adaptive.hpp
+index a8adbea..6b59f0b 100644
+--- a/runtime/wsm/adaptive.hpp
++++ b/runtime/wsm/adaptive.hpp
+@@ -27,6 +27,20 @@ struct Trial {
+         if (!meaningful && checked >= 8)
+             blocked = true;
+     }
++    // Qualification is about pixels. Use a separate four-sample rolling vote
++    // for launch cost. A small, slow textured pass can still join queued work.
++    // Never change the result of a shadow comparison or skip a periodic check.
++    uint8_t costly = 0;
++    void measure(unsigned changed, bool textured, double deviceMs, double referenceMs) {
++        const bool slow = textured && changed > 0 && changed <= 65536 && std::isfinite(deviceMs) &&
++                          std::isfinite(referenceMs) && referenceMs > 0 &&
++                          deviceMs > 1.25 * referenceMs + .10;
++        costly = ((costly << 1) | unsigned(slow)) & 15;
++    }
++    bool prefer_batch() const {
++        return qualified && !blocked &&
++               ((costly & 1) + ((costly >> 1) & 1) + ((costly >> 2) & 1) + (costly >> 3)) >= 3;
++    }
+     bool shadow() const {
+         return !qualified || draws % 256 == 255;
+     }
+diff --git a/runtime/wsm/backend.cpp b/runtime/wsm/backend.cpp
+index 5707716..1dba100 100644
+--- a/runtime/wsm/backend.cpp
++++ b/runtime/wsm/backend.cpp
+@@ -39,6 +39,7 @@ struct Run {
+     bool memoize = false;
+     bool multiple = false;
+     unsigned segments = 0;
++    uint64_t narrowed = 0, deferred = 0;
+     std::string path;
+     Programs programs;
+     std::unique_ptr<GPU> driver;
+@@ -114,14 +115,16 @@ struct Run {
+             "verts=%llu "
+             "submits=%llu ticks=%llu hz=%llu gpu=%.4f wall=%.4f wait=%.4f up=%llu down=%llu reused=%llu "
+             "refresh=%llu links=%llu trimmed=%llu cached=%u cache_batches=%u promotions=%u auto_draws=%u "
+-            "rejected=%u errors=%u fallback%s\n",
++            "rejected=%u errors=%u desc_writes=%llu desc_reused=%llu narrowed=%llu deferred=%llu "
++            "fallback%s\n",
+             rev, mode.c_str(), total, accepted, submitted, comparisons, batches, segments,
+             (unsigned long long)vertices, (unsigned long long)d.serial, (unsigned long long)d.totalTicks,
+             (unsigned long long)d.frequency, 1000. * d.totalTicks / d.frequency, time, sync,
+             (unsigned long long)uploads, (unsigned long long)readback, (unsigned long long)driver->reused,
+             (unsigned long long)driver->refresh, (unsigned long long)driver->links,
+             (unsigned long long)driver->trimmed, cached, cacheBatches, promotions, dynamicTaken, rejected,
+-            errors, causes.c_str());
++            errors, (unsigned long long)driver->slots.written, (unsigned long long)driver->slots.reused,
++            (unsigned long long)narrowed, (unsigned long long)deferred, causes.c_str());
+         std::string path = "/tmp/wsm15panel/metal-state.json";
+         auto temp = path + "." + std::to_string(getpid()) + ".part";
+         int fd = open(temp.c_str(), O_WRONLY | O_NOFOLLOW | O_CLOEXEC | O_CREAT | O_EXCL, 0600);
+@@ -218,6 +221,7 @@ struct Run {
+         segments += unsigned(driver->returns.size());
+         for (const auto& d : batch) {
+             vertices += d.meta.count;
++            narrowed += d.narrowed;
+         }
+         uploads += driver->offset;
+         readback += driver->totalRead;
+@@ -295,6 +299,7 @@ struct Run {
+         if (trial) {
+             bool was = trial->qualified;
+             trial->check(worst, cpuChanged, samples);
++            trial->measure(cpuChanged, im.base != nullptr, lastWall, cpuMillis);
+             if (trial->blocked) {
+                 ++rejected;
+                 fprintf(stderr, "md3d demote rev=%u id=%s worst=%u\n", rev, d.pair.c_str(), worst);
+@@ -333,6 +338,14 @@ struct Run {
+                 if (!candidate)
+                     return fallback(41);
+                 shadow = candidate->shadow();
++                if (!shadow && candidate->prefer_batch() &&
++                    (batch.empty() || !same(m, batch.back().meta))) {
++                    // This is not an admission: the original software path
++                    // runs and the draw is not added to the D3D or memo totals.
++                    ++candidate->draws;
++                    ++deferred;
++                    return fallback(47);
++                }
+             } else if (!allowed.empty())
+                 return fallback(41);
+         } else {
+diff --git a/runtime/wsm/binding.hpp b/runtime/wsm/binding.hpp
+index b378951..f34b44b 100644
+--- a/runtime/wsm/binding.hpp
++++ b/runtime/wsm/binding.hpp
+@@ -17,6 +17,7 @@ struct Program {
+     bool previous = false, valid = false;
+     std::vector<Words> code;
+     std::vector<Words> transform;
++    uint32_t levelConstant[7]{};
+     Program(const std::string& dir, const std::string& id, bool vs) : key(id) {
+         if (id.size() != 64 || id.find_first_not_of("0123456789abcdef") != std::string::npos)
+             return;
+@@ -32,6 +33,14 @@ struct Program {
+         code.resize(h[5]);
+         if (!code.empty() && !f.read((char*)code.data(), code.size() * sizeof(Words)))
+             return;
++        while (!code.empty() && code.back()[0] == 31) {
++            auto op = code.back();
++            code.pop_back();
++            if (vs || op[1] >= 7 || levelConstant[op[1]] || op[2] < 4 || op[2] >= extent * 4 ||
++                op[3] != 0)
++                return;
++            levelConstant[op[1]] = op[2];
++        }
+         unsigned count[4] = {};
+         while (!code.empty() && code.back()[0] == 30) {
+             auto op = code.back();
+diff --git a/runtime/wsm/gpu.hpp b/runtime/wsm/gpu.hpp
+index fcced3f..48ec70d 100644
+--- a/runtime/wsm/gpu.hpp
++++ b/runtime/wsm/gpu.hpp
+@@ -111,6 +111,8 @@ inline int validate_draw(const Draw& d) {
+         const auto& im = d.material.textures[i];
+         if (!im.base)
+             continue;
++        if (im.base != a.target && aliases_target(a, im))
++            return 36;
+         if (!components(im) || !address(im.wrap_s) || !address(im.wrap_t) || im.min_filter > 1 ||
+             im.mag_filter > 1 || im.mip_filter > 2)
+             return 34;
+@@ -357,7 +359,10 @@ struct GPU {
+         memcpy(upload.base + start, data, size);
+         return upload.memory->GetGPUVirtualAddress() + start;
+     }
++    EmptySlots<bindings * batchLimit> slots;
+     void descriptor(unsigned slot, Image* tex, const md_image& im) {
++        if (!slots.needs_write(slot, !tex && !im.base))
++            return;
+         D3D12_SHADER_RESOURCE_VIEW_DESC v{};
+         v.Format = tex ? DXGI_FORMAT(tex->format) : DXGI_FORMAT_R8G8B8A8_UNORM;
+         v.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+diff --git a/runtime/wsm/guest.hpp b/runtime/wsm/guest.hpp
+index 442cab7..ee4910f 100644
+--- a/runtime/wsm/guest.hpp
++++ b/runtime/wsm/guest.hpp
+@@ -2,12 +2,41 @@
+ #pragma once
+ #include "binding.hpp"
+ #include <algorithm>
++#include <cmath>
+ #include <cstdio>
+ #include <unordered_map>
+ #include <map>
+ #include <stdexcept>
+ 
+ namespace wsm {
++// Narrow a proven, explicit uniform-LOD SRV to the referenced mip. An
++// integer SampleLevel on this one-level view clamps to zero and reads the
++// same physical mip. Other draws keep the original view and hazard checks.
++inline bool narrow_mip(md_image& src, uint32_t bits) {
++    if (src.mip_count < 2 || !span(src) || src.mip_filter != 0 || src.mag_filter != src.min_filter ||
++        src.anisotropy > 1 || src.lod_bias != 0)
++        return false;
++    float level;
++    memcpy(&level, &bits, 4);
++    if (!(level >= 0.f && level < float(src.mip_count) && level == std::floor(level) &&
++          level >= src.min_lod && level <= src.max_lod))
++        return false;
++    const unsigned index = static_cast<unsigned>(level);
++    const auto base = reinterpret_cast<uintptr_t>(src.base);
++    if (base > UINTPTR_MAX - src.offset[index])
++        return false;
++    const unsigned pitch = src.stride[index];
++    src.base = reinterpret_cast<const uint8_t*>(base + src.offset[index]);
++    src.width = std::max(1u, src.width >> index);
++    src.height = std::max(1u, src.height >> index);
++    src.pitch = pitch;
++    src.mip_count = 1;
++    src.min_lod = src.max_lod = 0;
++    memset(src.offset, 0, sizeof src.offset);
++    memset(src.stride, 0, sizeof src.stride);
++    src.stride[0] = pitch;
++    return true;
++}
+ struct Draw {
+     md_input meta{};
+     Material material{};
+@@ -17,6 +46,7 @@ struct Draw {
+     uint64_t bytes = 0;
+     std::string pair;
+     bool linked = false, dynamic = false;
++    unsigned narrowed = 0;
+ };
+ // Resolution uses a detached snapshot of the current bind values. Lifetime of source
+ // texture memory is limited to the next ordering point on the same queue.
+@@ -70,7 +100,10 @@ struct Programs {
+             return 6000 + rc;
+         d.bytes = align(in.count * 64, 512) + 4096;
+         for (unsigned j = 0; j < 7; j++) {
+-            const auto& im = d.material.textures[j];
++            auto& im = d.material.textures[j];
++            const unsigned lane = d.ps->levelConstant[j];
++            if (lane && narrow_mip(im, d.material.constants[1][lane]))
++                ++d.narrowed;
+             if (!im.base)
+                 continue;
+             if (im.base == in.target) {
+diff --git a/runtime/wsm/scheduling.hpp b/runtime/wsm/scheduling.hpp
+index 59d6286..02c9a94 100644
+--- a/runtime/wsm/scheduling.hpp
++++ b/runtime/wsm/scheduling.hpp
+@@ -31,6 +31,38 @@ inline ByteRange texels(const md_image& t, unsigned mip) {
+     return {reinterpret_cast<const void*>(base + t.offset[mip]),
+             uint64_t(t.stride[mip]) * std::max(1u, t.height >> mip)};
+ }
++// A texture's view can start partway through an allocation, or its
++// highest mip can overlap a target even when the two base pointers differ.
++// Refuse partial feedback before scheduling a draw, not just at a batch edge.
++inline bool aliases_target(const md_input& m, const md_image& image) {
++    if (!image.base)
++        return false;
++    if (!image.mip_count || image.mip_count > 16)
++        return true;
++    const auto target = storage(m);
++    for (unsigned j = 0; j < image.mip_count; ++j)
++        if (target.intersects(texels(image, j)))
++            return true;
++    return false;
++}
++
++// Slots are persistent, but only a previously generated empty SRV/sampler
++// pair is ever reused. Neither resource addresses nor guest keys are cached.
++template <size_t N> struct EmptySlots {
++    bool empty[N]{};
++    uint64_t reused = 0, written = 0;
++    bool needs_write(size_t i, bool now_empty) {
++        if (i >= N)
++            throw std::runtime_error("descriptor slot out of range");
++        if (now_empty && empty[i]) {
++            ++reused;
++            return false;
++        }
++        empty[i] = now_empty;
++        ++written;
++        return true;
++    }
++};
+ inline bool same(const md_input& a, const md_input& b) {
+     return a.target == b.target && a.width == b.width && a.height == b.height && a.pitch == b.pitch &&
+            a.format == b.format;
+diff --git a/src/metald3d/wsm/compile.py b/src/metald3d/wsm/compile.py
+index 34e2cf6..671e35c 100644
+--- a/src/metald3d/wsm/compile.py
++++ b/src/metald3d/wsm/compile.py
+@@ -354,6 +354,7 @@ class Compiler:
+         self.outputs = set()
+         self.arrays = {}
+         self.flags = 0
++        self.lod_slot = {}
+ 
+     def need(self, r):
+         ident = r[0]
+@@ -457,6 +458,32 @@ class Compiler:
+             require(name == "FRAG_RESULT_DATA0" and n == 4, "non-color output")
+             self.body.append(f"result={src};")
+ 
++    def uniform_lod(self, ref):
++        # Prove the value is exactly one already bound 32-bit float (no
++        # conversion, operations or branch-local state). Never infer a mip
++        # from the texture's shape, sampler name or observed level last frame.
++        i, channel = ref
++        for _ in range(8):
++            v = self.v[i]
++            lane = 0 if channel is None else channel
++            if v.bits != 32 or lane >= v.lanes or (channel is None and v.lanes != 1):
++                return None
++            if i in self.binding.loads and v.op in ("@load_global", "@load_ubo"):
++                return self.binding.loads[i] * 4 + lane
++            if v.op != "mov" or len(v.src) != 1:
++                return None
++            i, swizzle = v.src[0]
++            channel = swizzle if swizzle is not None else lane
++        return None
++
++    def use_level(self, idx, lane):
++        # All reads of this SRV must be SampleLevel with the same source.
++        # Implicit derivatives, dimensions, fetch or mixed LOD cancel it.
++        if idx not in self.lod_slot:
++            self.lod_slot[idx] = lane
++        elif self.lod_slot[idx] != lane:
++            self.lod_slot[idx] = None
++
+     def tex(self, v, i):
+         require(not self.vs and v.bits == 32 and len(v.args) == len(set(v.args)), "texture stage")
+         params = dict(zip(v.args, v.src))
+@@ -466,6 +493,12 @@ class Compiler:
+             params.get("sampler_handle"),
+             bool(v.op == "txf" and self.binding.conditions),
+         )
++        self.use_level(
++            idx,
++            self.uniform_lod(params["lod"])
++            if v.op == "txl" and "lod" in params and not self.binding.conditions
++            else None,
++        )
+         if v.op == "txs":
+             require(v.lanes == 2 and set(params) == {"texture_handle", "lod"}, "texture query")
+             lod = params["lod"]
+@@ -722,6 +755,10 @@ class Compiler:
+                     self.binding.code.extend(proof)
+             except Refusal:
+                 pass
++        else:
++            for slot, lane in sorted(self.lod_slot.items()):
++                if lane is not None and len(self.binding.code) < 4096:
++                    self.binding.code.append((31, slot, lane, 0))
+         return hlsl, self.binding.blob(self.vs, self.attr, self.flags)
+ 
+ 
+diff --git a/tests/binding.cpp b/tests/binding.cpp
+index bcbb608..a2fbf42 100644
+--- a/tests/binding.cpp
++++ b/tests/binding.cpp
+@@ -9,6 +9,12 @@ int main(int argc, char** argv) {
+     std::string key(64, 'b');
+     Program p(argv[1], key, false);
+     assert(p.valid);
++    Program exact(argv[1], std::string(64, 'c'), false);
++    assert(exact.valid && exact.levelConstant[0] == 4 && exact.code.size() == p.code.size());
++    for (char k : {'d', 'e', 'f'}) {
++        Program wrongMips(argv[1], std::string(64, k), false);
++        assert(!wrongMips.valid);
++    }
+     Program wrong(argv[1], key, true);
+     assert(!wrong.valid);
+     Program missing(argv[1], "../invalid", true);
+@@ -56,6 +62,20 @@ int main(int argc, char** argv) {
+     assert(t.shadow());
+     t.check(4, 25, 4);
+     assert(!t.qualified && t.blocked);
++    Trial small;
++    for (int i = 0; i < 4; i++) {
++        small.check(1, 100, 4);
++        small.measure(100, true, 1.43, .21);
++    }
++    assert(small.qualified && small.prefer_batch() && !small.shadow());
++    small.draws = 255;
++    assert(small.shadow()); // qualification still expires periodically
++    small.measure(500000, true, 1.0, 2.5);
++    small.measure(500000, true, 1.0, 2.5);
++    assert(!small.prefer_batch());
++    for (int i = 0; i < 4; i++)
++        small.measure(100, false, 1.43, .21);
++    assert(!small.prefer_batch());
+     Trial idle;
+     for (int i = 0; i < 8; i++)
+         idle.check(0, 0, 4);
+diff --git a/tests/scheduling.cpp b/tests/scheduling.cpp
+index c1df83f..f6c0b53 100644
+--- a/tests/scheduling.cpp
++++ b/tests/scheduling.cpp
+@@ -39,6 +39,56 @@ int main() {
+     tex.offset[1] = 768;
+     tex.stride[0] = 32;
+     tex.stride[1] = 16;
++    assert(!aliases_target(a.meta, tex));
++    assert(!aliases_target(b.meta, tex)); // adjacent byte ranges
++    assert(aliases_target(c.meta, tex));  // partial overlap, distinct pointers
++    auto mipTarget = pass(space.data() + 1290);
++    assert(aliases_target(mipTarget.meta, tex)); // only the second mip aliases
++    auto view = tex;
++    view.max_lod = 16.f;
++    assert(!narrow_mip(view, 0x3f000000)); // fractional
++    assert(!narrow_mip(view, 0x40000000)); // outside view
++    assert(!narrow_mip(view, 0x7fc00000)); // NaN
++    auto filtered = view;
++    filtered.mip_filter = 1;
++    assert(!narrow_mip(filtered, 0x3f800000));
++    filtered = view;
++    filtered.mag_filter = 1;
++    assert(!narrow_mip(filtered, 0x3f800000));
++    filtered = view;
++    filtered.lod_bias = 1.f;
++    assert(!narrow_mip(filtered, 0x3f800000));
++    auto first = view;
++    assert(narrow_mip(first, 0));
++    assert(first.width == 8 && first.height == 8 && first.base == tex.base);
++    assert(!aliases_target(mipTarget.meta, first));
++    assert(narrow_mip(view, 0x3f800000));
++    assert(view.base == space.data() + 1280 && view.pitch == 16 && view.width == 4 && view.height == 4);
++    assert(view.stride[0] == 16 && view.offset[0] == 0 && view.max_lod == 0 && view.mip_count == 1);
++    assert(aliases_target(mipTarget.meta, view));
++    assert(!aliases_target(c.meta, view));
++    auto missing = tex;
++    missing.base = nullptr;
++    assert(!aliases_target(c.meta, missing));
++    auto bad = tex;
++    bad.base = reinterpret_cast<const uint8_t*>(UINTPTR_MAX - 15);
++    assert(aliases_target(c.meta, bad));
++    EmptySlots<2> descriptors;
++    assert(descriptors.needs_write(0, true)); // initialize before reuse
++    assert(!descriptors.needs_write(0, true));
++    assert(descriptors.needs_write(1, true));
++    assert(descriptors.needs_write(0, false));
++    assert(descriptors.needs_write(0, false)); // nonempty slots are always rewritten
++    assert(descriptors.needs_write(0, true));
++    assert(!descriptors.needs_write(1, true));
++    assert(descriptors.reused == 2 && descriptors.written == 5);
++    bool refused = false;
++    try {
++        descriptors.needs_write(2, false);
++    } catch (const std::runtime_error&) {
++        refused = true;
++    }
++    assert(refused);
+     plan.add(a, true);
+     assert(plan.reads.size() == 2 && plan.writes.size() == 1);
+     assert(!plan.dependent(b, true));
+@@ -120,5 +170,5 @@ int main() {
+     space[1281] = 0;
+     assert(cache.reuse(one));
+     assert(!cache.reuse(one)); // different Load input this time
+-    std::puts("PASS overlap, adjacency, old-input/new-output, mip aliases, capacities, reset");
++    std::puts("PASS overlap, mip feedback, descriptor reuse/reset, adjacency, capacities");
+ }
+diff --git a/tests/test_live.py b/tests/test_live.py
+index 06d94d2..cc8a786 100644
+--- a/tests/test_live.py
++++ b/tests/test_live.py
+@@ -130,7 +130,19 @@ class CompileTest(unittest.TestCase):
+         with tempfile.TemporaryDirectory() as tmp:
+             root = Path(tmp)
+             exe = root / "binding"
+-            (root / ("b" * 64 + ".bind")).write_bytes(Compiler(PS).lower()[1])
++            original = Compiler(PS).lower()[1]
++            (root / ("b" * 64 + ".bind")).write_bytes(original)
++            for seed, rows in {
++                "c": [(31, 0, 4, 0)],
++                "d": [(31, 7, 4, 0)],
++                "e": [(31, 1, 1, 0)],
++                "f": [(31, 1, 4, 0), (31, 1, 4, 0)],
++            }.items():
++                data = bytearray(original)
++                struct.pack_into("<I", data, 20, ((len(original) - 32) // 16) + len(rows))
++                for op in rows:
++                    data.extend(struct.pack("<4I", *op))
++                (root / (seed * 64 + ".bind")).write_bytes(data)
+             subprocess.run(
+                 [
+                     cxx,
+diff --git a/tests/test_mip.py b/tests/test_mip.py
+new file mode 100644
+index 0000000..3ca31b4
+--- /dev/null
++++ b/tests/test_mip.py
+@@ -0,0 +1,51 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Explicit, uniform SampleLevel proofs. No external shaders required."""
++
++import struct
++import unittest
++
++from metald3d.wsm.compile import Compiler
++
++STAGE = """shader: MESA_SHADER_FRAGMENT
++decl_var shader_out INTERP_MODE_NONE none vec4 #0 (FRAG_RESULT_DATA0.xyzw, 0, 0)
++impl main {
++block b0:
++32   %0 = load_const (0x00000000)
++32   %1 = load_const (0x00000010)
++32x2 %2 = @load_ubo (%0, %1) (access=none)
++32   %3 = mov %2.x
++32x2 %4 = load_const (0x3e800000, 0x3f000000)
++32x4 %5 = (float32)txl %0 (texture_handle), %1 (sampler_handle), %4 (coord), %3 (lod)
++32   %6 = deref_var &#0 (shader_out vec4)
++     @store_deref (%6, %5) (wrmask=xyzw, access=none)
++}
++"""
++
++
++class MipProofTest(unittest.TestCase):
++    @staticmethod
++    def program(text):
++        shader, blob = Compiler(text).lower()
++        return shader, [row for row in struct.iter_unpack("<4I", blob[32:]) if row[0] == 31]
++
++    def test_uniform(self):
++        shader, proof = self.program(STAGE)
++        self.assertIn(".SampleLevel", shader)
++        self.assertEqual(proof, [(31, 0, 4, 0)])
++        self.assertEqual(self.program(STAGE.replace("mov %2.x", "mov %2.y"))[1], [(31, 0, 5, 0)])
++
++    def test_implicit_or_expression(self):
++        self.assertEqual(self.program(STAGE.replace("txl ", "tex ").replace(", %3 (lod)", ""))[1], [])
++        self.assertEqual(self.program(STAGE.replace("mov %2.x", "fadd %2.x, %2.y"))[1], [])
++
++    def test_different_levels(self):
++        c = Compiler(STAGE)
++        c.use_level(0, 4)
++        c.use_level(0, 4)
++        c.use_level(1, None)
++        self.assertEqual(c.lod_slot[0], 4)
++        c.use_level(0, 5)
++        c.use_level(0, 4)
++        c.use_level(1, 4)
++        self.assertIsNone(c.lod_slot[0])
++        self.assertIsNone(c.lod_slot[1])

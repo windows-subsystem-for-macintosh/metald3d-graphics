@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+[ "$#" = 1 ] && [ -f "$1" ] && [ ! -L "$1" ] || exit 2
+base64 -d > "$1" <<'BASELINE'
+QGVjaG8gb2ZmDQpzZXRsb2NhbA0KcHVzaGQgIiV+ZHAwIiB8fCBleGl0IC9iIDENCmVjaG8gV1NN
+IERpcmVjdCBefCBEM0QxMiBib3JkZXJsZXNzIHdpbmRvdyBefCBGMTEgZnVsbC1zY3JlZW4gXnwg
+QWx0K0Y0IGV4aXQNCmVjaG8gVXNlIC0tYXR0YWNoIHRvIGpvaW4gYW4gZXhpc3Rpbmcgc2Vzc2lv
+bjsgLS1zZXJ2ZXItb25seSBmb3IgdGhlIEFSTTY0IHZpZXdlci4NCndzbC5leGUgLWQgVWJ1bnR1
+LTI0LjA0IC0tIHB5dGhvbjMgLUIgZ3B1LW9wcy9nOS93aW5kb3dfaG9zdC5weSAlKg0Kc2V0ICJy
+Yz0lZXJyb3JsZXZlbCUiDQpwb3BkDQpleGl0IC9iICVyYyUNCg==
+BASELINE

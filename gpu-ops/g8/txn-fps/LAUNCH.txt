@@ -1,0 +1,14 @@
+WSM-MetalD3D-Fast.cmd --check
+exit 0
+WSM Fast - MetalD3D / Qualcomm Adreno / render and display
+Renderer: adaptive | Scanout: adreno | transfer: ring | refresh cap: 60 | CPU workers: 6
+MetalD3D: adaptive | 126 shader variants | 5 qualified pairs | 1123fe7eff14fa9c
+Mesa v26 scheduling=7 | adapter=721163d814535fad
+Offline patch and package checks passed. 4241933 bytes SHA256 136e624c85dfd7f3efccb1d6e7e0b52e4f0210cf78bbec1565ad73435ce826d0
+WSM-MetalD3D-Fast.cmd --check --hz 120
+exit 0
+WSM Fast - MetalD3D / Qualcomm Adreno / render and display
+Renderer: adaptive | Scanout: adreno | transfer: ring | refresh cap: 120 | CPU workers: 6
+MetalD3D: adaptive | 126 shader variants | 5 qualified pairs | 1123fe7eff14fa9c
+Mesa v26 scheduling=7 | adapter=721163d814535fad
+Offline patch and package checks passed. 4241933 bytes SHA256 136e624c85dfd7f3efccb1d6e7e0b52e4f0210cf78bbec1565ad73435ce826d0

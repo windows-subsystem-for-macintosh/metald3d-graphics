@@ -1,0 +1,20 @@
+--- a/runner.py
++++ b/runner.py
+@@ -29,7 +29,7 @@
+ 
+ def announce(s):
+     with contextlib.suppress(OSError):
+-        print("WSM15:", s, flush=True)
++        print("WSM19:", s, flush=True)
+ 
+ 
+ def sha256(file):
+@@ -196,7 +196,7 @@
+     archive(folder, image, 'prior')
+     flags = "--log frames,ipctrace --only loginwindow,WindowServer,tccd,trustd"
+     flags += ''.join(' --system-env '+v+'=1' for v in old.ENV)
+-    env = ["WSM_PROFILE=macos", "WSM_GPU=lavapipe", "WSM_SURFACE_RAM=0",
++    env = ["WSM_PROFILE=macos", "WSM_GPU=lavapipe", "WSM_SURFACE_RAM=1024",
+            "WSM_PANEL=1280x800@128", "IDROID_REFRESH=15", "IDROID_ARGS="+flags]
+     old.check_idle(old.COPY)
+     check(old.helper(image, 'check')['isolated'], 'lost v10 isolation')

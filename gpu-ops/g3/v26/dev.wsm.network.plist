@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>Label</key>
+<string>dev.wsm.network</string>
+<key>ProgramArguments</key>
+<array>
+<string>/bin/sh</string>
+<string>-c</string>
+<string>set -e
+/usr/sbin/scutil -w State:/Network/Interface/en0/IPv4 -t 120
+gw=$(/usr/sbin/netstat -rn -f inet | /usr/bin/awk '$1=="default"{print $2;exit}')
+test -n "$gw"
+/usr/sbin/scutil &lt;&lt;WSM
+get State:/Network/Interface/en0/IPv4
+d.add InterfaceName en0
+d.add Router $gw
+set State:/Network/Service/dev.idroid.en0/IPv4
+d.init
+d.add ServerAddresses * 10.255.255.254
+set State:/Network/Service/dev.idroid.en0/DNS
+quit
+WSM
+</string>
+</array>
+<key>RunAtLoad</key>
+<true/>
+</dict>
+</plist>

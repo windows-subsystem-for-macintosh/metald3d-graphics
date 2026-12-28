@@ -1,0 +1,19 @@
+--- a/autologin.py
++++ b/autologin.py
+@@ -140,7 +140,15 @@
+ def desktop_screen(im):
+     if im.size!=(1280,800):return False
+     y=im.convert('L')
+-    return (stamp(y,50,4,99,26,120)=='af78d3cfc6329654' or
++    # Session restore may activate an app before Finder gets the menu bar.
++    # One landmark can be obscured by the cursor. Two exact matches must
++    # remain among the menu icon and the two fixed Dock icons at 1x scale.
++    # Gate.observe also requires the Finder, Dock and WindowServer processes.
++    landmarks = (stamp(y,21,5,35,24,120)=='c35ae498bdbd3cbd',
++                 stamp(y,338,738,369,769,160)=='4bbc4bfa7800d467',
++                 stamp(y,402,735,442,772,155)=='1da8609b8d5d9542')
++    restored = sum(landmarks)>=2 and not login_screen(im)
++    return (restored or stamp(y,50,4,99,26,120)=='af78d3cfc6329654' or
+             stamp(y,100,5,197,48,120)=='b6b36c17f38217ab' or
+             stamp(y,129,700,186,755,110)=='a2ce49ce49f55e94')
+ 

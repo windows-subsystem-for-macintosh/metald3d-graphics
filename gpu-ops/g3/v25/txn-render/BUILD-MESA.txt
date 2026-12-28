@@ -1,0 +1,5 @@
+Mesa 25.2.8 / cross / selected final steps, not complete log
+[770/772] Compiling C object src/compiler/nir/libnir.a.p/meson-generated_.._nir_opt_algebraic.c.o
+[771/772] Linking static target src/compiler/nir/libnir.a
+[772/772] Linking target src/gallium/targets/lavapipe/libvulkan_lvp.so
+795e55580f6dfb28171527aa9350183b137afabfc53d1a671ddcbb0c6b8b8f0a  build-fresh/lvp-md.so

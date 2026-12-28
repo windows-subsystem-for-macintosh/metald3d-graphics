@@ -1,0 +1,28 @@
+G10 host launcher directly starts the native server with --hz 120 and no x64 viewer. This script checks the launcher separately from the ARM64 physical window trials.
+before /mnt/d/WSM/WSM-MetalD3D-Window.cmd 454d07ec9fa3d8757fdc7e47e44f9c70b6a019016c593b2b008592cf273a68dd after /mnt/d/WSM/WSM-MateBook-120.cmd bfce892ffeb2a7503e40981a75382bfc6967df850ad05dceba6cef09b7ddde88
+BASELINE cwd /mnt/d/WSM cmd ['/mnt/c/Windows/System32/cmd.exe', '/d', '/c', 'WSM-MetalD3D-Window.cmd', '--check'] exit 0 stdout b'WSM Direct | D3D12 borderless window | F11 full-screen | Alt+F4 exit\r\nUse --attach to join an existing session; --server-only for the ARM64 viewer.\r\nRenderer: adaptive | Scanout: adreno | transfer: ring | refresh cap: 60 | CPU workers: 6\nMetalD3D: adaptive | 126 shader variants | 5 qualified pairs | 1123fe7eff14fa9c\nMesa v26 scheduling=7 | adapter=721163d814535fad\nOffline patch and package checks passed. 4243181 bytes SHA256 7534e1ae072c544cc9c8d91682e1a55372967e7d6e225e2d2438cb1ac3c84ccc\nadapter=NVIDIA GeForce GTX 1060 5GB hardware=1 output=borderless flip-discard format=BGRA8 size=1280x800 mode=pattern\r\nPASS Present=4 occluded=0 readbacks=4 matched_bytes=16384000\r\n' stderr b''
+MODIFIED cwd /mnt/d/WSM cmd ['/mnt/c/Windows/System32/cmd.exe', '/d', '/c', 'WSM-MateBook-120.cmd', '--check'] exit 0 stdout b'WSM MateBook - 120 Hz guest target / local D3D12 receiver\r\nRun Open-MateBook.cmd from the G10 package on the MateBook. Ctrl+C here stops the guest.\r\nRenderer: adaptive | Scanout: adreno | transfer: ring | refresh cap: 120 | CPU workers: 6\nMetalD3D: adaptive | 126 shader variants | 5 qualified pairs | 1123fe7eff14fa9c\nMesa v26 scheduling=7 | adapter=721163d814535fad\nOffline patch and package checks passed. 4243181 bytes SHA256 7534e1ae072c544cc9c8d91682e1a55372967e7d6e225e2d2438cb1ac3c84ccc\n' stderr b''
+RESTORE cwd /mnt/d/WSM/gpu-ops/g10/txn cmd ['/mnt/d/WSM/gpu-ops/g10/txn/ROLLBACK.sh', '/mnt/d/WSM/wsmcheck-rqco4n3a.cmd'] exit 0 stdout b'' stderr b''
+restored 454d07ec9fa3d8757fdc7e47e44f9c70b6a019016c593b2b008592cf273a68dd
+ROLLBACK cwd /mnt/d/WSM cmd ['/mnt/c/Windows/System32/cmd.exe', '/d', '/c', 'wsmcheck-rqco4n3a.cmd', '--check'] exit 0 stdout b'WSM Direct | D3D12 borderless window | F11 full-screen | Alt+F4 exit\r\nUse --attach to join an existing session; --server-only for the ARM64 viewer.\r\nRenderer: adaptive | Scanout: adreno | transfer: ring | refresh cap: 60 | CPU workers: 6\nMetalD3D: adaptive | 126 shader variants | 5 qualified pairs | 1123fe7eff14fa9c\nMesa v26 scheduling=7 | adapter=721163d814535fad\nOffline patch and package checks passed. 4243181 bytes SHA256 7534e1ae072c544cc9c8d91682e1a55372967e7d6e225e2d2438cb1ac3c84ccc\nadapter=NVIDIA GeForce GTX 1060 5GB hardware=1 output=borderless flip-discard format=BGRA8 size=1280x800 mode=pattern\r\nPASS Present=4 occluded=0 readbacks=4 matched_bytes=16384000\r\n' stderr b''
+REAPPLY cwd /tmp/tmpcomlwggg cmd ['git', 'apply', '--whitespace=nowarn', '/mnt/d/WSM/gpu-ops/g10/txn/matebook.diff'] exit 0 stdout b'' stderr b''
+reconstructed bfce892ffeb2a7503e40981a75382bfc6967df850ad05dceba6cef09b7ddde88
+confirmed /mnt/d/WSM/WSM-MateBook-120.cmd bfce892ffeb2a7503e40981a75382bfc6967df850ad05dceba6cef09b7ddde88
+confirmed /mnt/d/WSM/gpu-ops/g10/txn/matebook.diff a6e8cffb545c4439559fe0e91eef726945949be3c188fbf3c8597afc7e901918
+confirmed /mnt/d/WSM/gpu-ops/g10/txn/ROLLBACK.sh 5240d0b6023ebaf7fce8868bec10585dac5154e6691f948935877cbfef74a456
+confirmed /mnt/d/WSM/gpu-ops/g10/window/channel.hpp 923f2c3d254bb5f0ee6405c5fb9d74c9dfeb688cfd18405bc5d20014d664cd33
+confirmed /mnt/d/WSM/gpu-ops/g10/window/main.cpp e15e0d786094cfc82ba0560e20c4afbefaac64c7c8fb1f384f9bc79dd4670c70
+confirmed /mnt/d/WSM/gpu-ops/g10/window/measure.cpp 9475c8c5574d32a8d6e7afbd251fb173a3c15d15020507949b748ab7dee6741c
+confirmed /mnt/d/WSM/gpu-ops/g10/window/monitor.hpp f1dbd457a8ee5becd8aa86787883e589de2fbc3df84831410d5dcaed5e5f4bfe
+confirmed /mnt/d/WSM/gpu-ops/g10/window/presenter.hpp f61b7007834aa8d1d46a722098a9f5ec2cde935658fc6260fcd667fd82fd4f09
+confirmed /mnt/d/WSM/gpu-ops/g10/metrics.py 25346a8e63c20ee244ca7ff775cb2eb30e113fb6e1654e1ea95a30be115111d8
+confirmed /mnt/d/WSM/gpu-ops/g10/test_wheel.cpp dd74f543b36e330fe265ed8b2082172c8eabe99dd829f3e16767fad014d028f6
+confirmed /mnt/d/WSM/gpu-ops/g10/build/arm64/WSMDisplay.exe f0d804f2b40ec73f6ae51ba9b2c72660f67922ba37c129b37ffc653d0b94f44e
+confirmed /mnt/d/WSM/gpu-ops/g10/build.ps1 b52dd0093b47b08d2719bfed3f7a641536fbf61271494d6a9bc37821921f218f
+confirmed /mnt/d/WSM/gpu-ops/g10/build/x64/WSMWindow.exe a97609f689203e357f1d3a376e389239231dc650cabbe80684e08854dda38dbb
+confirmed /mnt/d/WSM/gpu-ops/g10/build/arm64/WSMWindow.exe 5d0e60e3194b247c1b97d02ad0cc7a59ede5857ec14894f54f5e828071e61005
+confirmed /mnt/d/WSM/gpu-ops/g10/receipts/mb-direct-01.launch.json 84412f100f7e8d97f4924da35622223abd43b5399d0f6b257eeb0c4c9d0673c4
+confirmed /mnt/d/WSM/gpu-ops/g10/receipts/mb-direct-02.launch.json cae156c938041d4b66eb9b8cbace2712277f899008ffff49f95076d5e4c5af54
+confirmed /mnt/d/WSM/gpu-ops/g10/receipts/mb-info-01.launch.json aec93a981eb35eb639179f7927fea46a3f7b4d0bfccb7c3f1d9c9862fe30c56b
+confirmed /mnt/d/WSM/gpu-ops/g10/receipts/mb-view-01.launch.json 64023725a93a2946cf05728ae863abee1649a514cf70f3737240d2ab5a812f6b
+confirmed /mnt/d/WSM/gpu-ops/g10/receipts/mb-view-02.launch.json 8f88c9b13e92d66490b3a1bf2fbed5f6af459eff29533e3ea93a619f20bcf11f

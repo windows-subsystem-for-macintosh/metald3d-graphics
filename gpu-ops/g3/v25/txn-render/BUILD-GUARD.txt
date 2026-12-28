@@ -1,0 +1,6 @@
+md5src/plugin-79ec27884854cf0b/src.tgz 28536 79ec27884854cf0b228fa1fe116879308622e6c747bdb00022d9f27de85ffcbc
+g++ rc 0 d203c60cebe6fa36bd9abb019920a4ef430035748348e08dcf85be3243162175  libmetald3d.so
+ 
+/mnt/d/WSM/MetalD3D/build/wsm/b8.so 238968 d203c60cebe6fa36bd9abb019920a4ef430035748348e08dcf85be3243162175
+verified ../../../MetalD3D/build/wsm/pkg-c programs 126 qualified pairs 11
+{'branch': 'f17bd85e08f28648f376d720b7d4bf15e31f4180', 'sha256': 'd203c60cebe6fa36bd9abb019920a4ef430035748348e08dcf85be3243162175', 'manifest': 'e667775a7d849456ab725c0bb14d8d368ca794ec37f5f5cb88dfa2d1f931570f'}

@@ -1,0 +1,51 @@
+3f4ced0743fbd7f54d172ddac191690ced43e3be
+test_tile_schedule (test_frame_cost.FrameCostTests.test_tile_schedule) ... PASS: tiled dispatch, inactive queries, 2..16 worker fence retirement and finite wait budgets
+ok
+test_bad_record (test_frontend.ContainerTests.test_bad_record) ... ok
+test_hash (test_frontend.ContainerTests.test_hash) ... ok
+test_nonportable_symbol (test_frontend.ContainerTests.test_nonportable_symbol) ... ok
+test_read (test_frontend.ContainerTests.test_read) ... ok
+test_truncation (test_frontend.ContainerTests.test_truncation) ... ok
+test_bad_count (test_frontend.LoweringTests.test_bad_count) ... ok
+test_budget_and_control_flow (test_frontend.LoweringTests.test_budget_and_control_flow) ... ok
+test_different_symbols_and_values (test_frontend.LoweringTests.test_different_symbols_and_values) ... ok
+test_fixture_optional (test_frontend.LoweringTests.test_fixture_optional) ... ok
+test_lanes (test_frontend.LoweringTests.test_lanes) ... ok
+test_metadata_follows_references (test_frontend.LoweringTests.test_metadata_follows_references) ... ok
+test_missing_store_target (test_frontend.LoweringTests.test_missing_store_target) ... ok
+test_no_input_write (test_frontend.LoweringTests.test_no_input_write) ... ok
+test_poison (test_frontend.LoweringTests.test_poison) ... ok
+test_reject_unimplemented (test_frontend.LoweringTests.test_reject_unimplemented) ... ok
+test_wrong_entry (test_frontend.LoweringTests.test_wrong_entry) ... ok
+test_abi_unknown (test_live.CompileTest.test_abi_unknown) ... ok
+test_address_uniform (test_live.CompileTest.test_address_uniform) ... ok
+test_bad_control_operands (test_live.CompileTest.test_bad_control_operands) ... ok
+test_control_flow (test_live.CompileTest.test_control_flow) ... ok
+test_ir_budget (test_live.CompileTest.test_ir_budget) ... ok
+test_native_program (test_live.CompileTest.test_native_program) ... binder: bounds, lazy descriptors, activation, rejection PASS
+ok
+test_projection_metadata (test_live.CompileTest.test_projection_metadata) ... ok
+test_schedule (test_live.CompileTest.test_schedule) ... PASS overlap, mip feedback, descriptor reuse/reset, adjacency, capacities
+ok
+test_side_effects (test_live.CompileTest.test_side_effects) ... ok
+test_vertex_coordinates (test_live.CompileTest.test_vertex_coordinates) ... ok
+test_budget (test_local_cache.LocalCacheTests.test_budget) ... ok
+test_compiler_change (test_local_cache.LocalCacheTests.test_compiler_change) ... ok
+test_corrupt (test_local_cache.LocalCacheTests.test_corrupt) ... ok
+test_invalid_key (test_local_cache.LocalCacheTests.test_invalid_key) ... ok
+test_round_trip_and_stage (test_local_cache.LocalCacheTests.test_round_trip_and_stage) ... ok
+test_symlink_and_privacy (test_local_cache.LocalCacheTests.test_symlink_and_privacy) ... ok
+test_different_levels (test_mip.MipProofTest.test_different_levels) ... ok
+test_implicit_or_expression (test_mip.MipProofTest.test_implicit_or_expression) ... ok
+test_uniform (test_mip.MipProofTest.test_uniform) ... ok
+test_bad_offset (test_packaging.ArchitectureGate.test_bad_offset) ... ok
+test_invalid_image_types (test_packaging.ArchitectureGate.test_invalid_image_types) ... ok
+test_machine (test_packaging.ArchitectureGate.test_machine) ... ok
+test_truncation (test_packaging.ArchitectureGate.test_truncation) ... ok
+
+----------------------------------------------------------------------
+Ran 40 tests in 2.001s
+
+OK
+All checks passed!
+22 files already formatted

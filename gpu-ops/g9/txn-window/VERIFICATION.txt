@@ -1,0 +1,35 @@
+Native launcher dispatch: activate the opt-in raw endpoint, run WSMWindow via the interactive terminal, and stop only sessions it owns. Offline probe uses a hidden window.
+before /mnt/d/WSM/WSM-MetalD3D-Fast.cmd cf51ffad04bcb2cc5b3192bfbba0b0e5065fd21b338f7a11df8d72866a96d8e0 after /mnt/d/WSM/WSM-MetalD3D-Window.cmd 454d07ec9fa3d8757fdc7e47e44f9c70b6a019016c593b2b008592cf273a68dd
+BASELINE cwd /mnt/d/WSM cmd ['/mnt/c/Windows/System32/cmd.exe', '/d', '/c', 'WSM-MetalD3D-Fast.cmd', '--check'] exit 0 stdout b'WSM Fast - MetalD3D / Qualcomm Adreno / render and display\r\nRenderer: adaptive | Scanout: adreno | transfer: ring | refresh cap: 60 | CPU workers: 6\nMetalD3D: adaptive | 126 shader variants | 5 qualified pairs | 1123fe7eff14fa9c\nMesa v26 scheduling=7 | adapter=721163d814535fad\nOffline patch and package checks passed. 4242014 bytes SHA256 2e8ce89d79bd9cf639cc212768b8d8daf3471ae2a022965777bbcfc922986f4b\n' stderr b''
+MODIFIED cwd /mnt/d/WSM cmd ['/mnt/c/Windows/System32/cmd.exe', '/d', '/c', 'WSM-MetalD3D-Window.cmd', '--check'] exit 0 stdout b'WSM Direct | D3D12 borderless window | F11 full-screen | Alt+F4 exit\r\nUse --attach to join an existing session; --server-only for the ARM64 viewer.\r\nRenderer: adaptive | Scanout: adreno | transfer: ring | refresh cap: 60 | CPU workers: 6\nMetalD3D: adaptive | 126 shader variants | 5 qualified pairs | 1123fe7eff14fa9c\nMesa v26 scheduling=7 | adapter=721163d814535fad\nOffline patch and package checks passed. 4243181 bytes SHA256 7534e1ae072c544cc9c8d91682e1a55372967e7d6e225e2d2438cb1ac3c84ccc\nadapter=NVIDIA GeForce GTX 1060 5GB hardware=1 output=borderless flip-discard format=BGRA8 size=1280x800 mode=pattern\r\nPASS Present=4 occluded=0 readbacks=4 matched_bytes=16384000\r\n' stderr b''
+RESTORE cwd /mnt/d/WSM/gpu-ops/g9/txn-window cmd ['/mnt/d/WSM/gpu-ops/g9/txn-window/ROLLBACK.sh', '/mnt/d/WSM/wsmcheck-y399n63b.cmd'] exit 0 stdout b'' stderr b''
+restored cf51ffad04bcb2cc5b3192bfbba0b0e5065fd21b338f7a11df8d72866a96d8e0
+ROLLBACK cwd /mnt/d/WSM cmd ['/mnt/c/Windows/System32/cmd.exe', '/d', '/c', 'wsmcheck-y399n63b.cmd', '--check'] exit 0 stdout b'WSM Fast - MetalD3D / Qualcomm Adreno / render and display\r\nRenderer: adaptive | Scanout: adreno | transfer: ring | refresh cap: 60 | CPU workers: 6\nMetalD3D: adaptive | 126 shader variants | 5 qualified pairs | 1123fe7eff14fa9c\nMesa v26 scheduling=7 | adapter=721163d814535fad\nOffline patch and package checks passed. 4242014 bytes SHA256 2e8ce89d79bd9cf639cc212768b8d8daf3471ae2a022965777bbcfc922986f4b\n' stderr b''
+REAPPLY cwd /tmp/tmp09_uojvn cmd ['git', 'apply', '--whitespace=nowarn', '/mnt/d/WSM/gpu-ops/g9/txn-window/window.diff'] exit 0 stdout b'' stderr b''
+reconstructed 454d07ec9fa3d8757fdc7e47e44f9c70b6a019016c593b2b008592cf273a68dd
+confirmed /mnt/d/WSM/WSM-MetalD3D-Window.cmd 454d07ec9fa3d8757fdc7e47e44f9c70b6a019016c593b2b008592cf273a68dd
+confirmed /mnt/d/WSM/gpu-ops/g9/txn-window/window.diff 6cc7431a79c462d060821084a13dfd77d1d01222ab92549a50050f406565d85a
+confirmed /mnt/d/WSM/gpu-ops/g9/txn-window/ROLLBACK.sh 16c5c87522f91e3cdb0a6cf45fda75b0578fccb8bc11e44f65d939cd7c98dcd2
+confirmed /mnt/d/WSM/gpu-ops/g9/window/channel.hpp 923f2c3d254bb5f0ee6405c5fb9d74c9dfeb688cfd18405bc5d20014d664cd33
+confirmed /mnt/d/WSM/gpu-ops/g9/window/main.cpp 0898db8dceeb669e3567dfef48975b1d81fea1087c05610dc27fb18013d1d08c
+confirmed /mnt/d/WSM/gpu-ops/g9/window/presenter.hpp 17758ae338728ada24c5d4de87e243098c9f5d810d07a13c145b45bf3786f524
+confirmed /mnt/d/WSM/gpu-ops/g9/native_panel.py d86402de760915f1ddd9009a8c295cff78647d63bd5a3c5aa90442a7c353c66c
+confirmed /mnt/d/WSM/gpu-ops/g9/window_host.py 425c76ee684a40166f0ca5bc3665949f3c4fe8056d7e32bc933a0ee1e3c22e4b
+confirmed /mnt/d/WSM/gpu-ops/g9/native_start.py ccce064b9261dd92d7736579a7955ea9789e1b7c8b150edc2790dd3f6a203c5a
+confirmed /mnt/d/WSM/gpu-ops/g9/build.ps1 b52dd0093b47b08d2719bfed3f7a641536fbf61271494d6a9bc37821921f218f
+confirmed /mnt/d/WSM/gpu-ops/g9/build/x64/WSMWindow.exe d361324fc128b22a7d819275398df3597c359bedcad43afae1af5604befb717d
+confirmed /mnt/d/WSM/gpu-ops/g9/build/arm64/WSMWindow.exe 603eef41b415c0d60d13be4d0860d26626cdd7bd7f375834d3d1a3e5b727961f
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/arm-browser-100.json 84e3944e083f2411ea419911b106f752ed17412611bddd4f2ae89e333ef0c83b
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/arm-live-60.json 4bba1e268f0403679e90ae4332060b7a0e7f05baf6c22264f99099e7b1273904
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/arm-raw.json edca4a89b08bb4e2650864b22825d0899b8afe453fe05689f23b0371574b6c30
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/arm-surface.json 16ec87536c7e7e42b2366d8e7ef3fb9e96fac06c23d7b7368346f00aa8f97d02
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/arm-synthetic.json fe97c0d1d5f763ff3c50a334e1c374a92a631ddceb9952a86d1209395699691c
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/automatic-test.txt e0bc0b980abd1e6ce89651c134b37fed4822bcebd30eed570448f44732e8b8f8
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/launcher.txt cec2379bc731fabc102a3de60d98eb83411791311de30ca89a152f78b645b648
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/prior.sha 502c505042862839f063d24d96e7a02f60301377a68c03429ff8c686968c3e8a
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/receiver-tests.txt 3c41da842cfc6bdde08f36ce8fea5202d54c8056af22bff4f38618a9ee79d425
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/x64-direct-20.json ef167ee9ca5a0d2611016d35d473587302228a6afef25494099d0a8c05c7dce7
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/x64-jpeg.json d932ca111a25d41892b5bc9a7c1d9d9e79a11ab8ba1cdef38bdf0f157d5fa976
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/x64-patch-60.json 82090061e62c65b8c36debf17243064e6cd082b04436352ddda321bfcf309773
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/x64-present-30.json dce4672e87493973c1183c9e84cc1fbf82209d07ff606d99eebd7f51ba17c3ad
+confirmed /mnt/d/WSM/gpu-ops/g9/receipts/x64-raw.json 61eb999b790d9eb6165444a9f72822ee6f4eacb4b6561930d8dcf805842d1d73

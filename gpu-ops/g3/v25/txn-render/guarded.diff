@@ -1,0 +1,134 @@
+diff --git a/runtime/wsm/backend.cpp b/runtime/wsm/backend.cpp
+index 5707716..ffe321e 100644
+--- a/runtime/wsm/backend.cpp
++++ b/runtime/wsm/backend.cpp
+@@ -114,14 +114,15 @@ struct Run {
+             "verts=%llu "
+             "submits=%llu ticks=%llu hz=%llu gpu=%.4f wall=%.4f wait=%.4f up=%llu down=%llu reused=%llu "
+             "refresh=%llu links=%llu trimmed=%llu cached=%u cache_batches=%u promotions=%u auto_draws=%u "
+-            "rejected=%u errors=%u fallback%s\n",
++            "rejected=%u errors=%u desc_writes=%llu desc_reused=%llu fallback%s\n",
+             rev, mode.c_str(), total, accepted, submitted, comparisons, batches, segments,
+             (unsigned long long)vertices, (unsigned long long)d.serial, (unsigned long long)d.totalTicks,
+             (unsigned long long)d.frequency, 1000. * d.totalTicks / d.frequency, time, sync,
+             (unsigned long long)uploads, (unsigned long long)readback, (unsigned long long)driver->reused,
+             (unsigned long long)driver->refresh, (unsigned long long)driver->links,
+             (unsigned long long)driver->trimmed, cached, cacheBatches, promotions, dynamicTaken, rejected,
+-            errors, causes.c_str());
++            errors, (unsigned long long)driver->slots.written, (unsigned long long)driver->slots.reused,
++            causes.c_str());
+         std::string path = "/tmp/wsm15panel/metal-state.json";
+         auto temp = path + "." + std::to_string(getpid()) + ".part";
+         int fd = open(temp.c_str(), O_WRONLY | O_NOFOLLOW | O_CLOEXEC | O_CREAT | O_EXCL, 0600);
+diff --git a/runtime/wsm/gpu.hpp b/runtime/wsm/gpu.hpp
+index fcced3f..48ec70d 100644
+--- a/runtime/wsm/gpu.hpp
++++ b/runtime/wsm/gpu.hpp
+@@ -111,6 +111,8 @@ inline int validate_draw(const Draw& d) {
+         const auto& im = d.material.textures[i];
+         if (!im.base)
+             continue;
++        if (im.base != a.target && aliases_target(a, im))
++            return 36;
+         if (!components(im) || !address(im.wrap_s) || !address(im.wrap_t) || im.min_filter > 1 ||
+             im.mag_filter > 1 || im.mip_filter > 2)
+             return 34;
+@@ -357,7 +359,10 @@ struct GPU {
+         memcpy(upload.base + start, data, size);
+         return upload.memory->GetGPUVirtualAddress() + start;
+     }
++    EmptySlots<bindings * batchLimit> slots;
+     void descriptor(unsigned slot, Image* tex, const md_image& im) {
++        if (!slots.needs_write(slot, !tex && !im.base))
++            return;
+         D3D12_SHADER_RESOURCE_VIEW_DESC v{};
+         v.Format = tex ? DXGI_FORMAT(tex->format) : DXGI_FORMAT_R8G8B8A8_UNORM;
+         v.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+diff --git a/runtime/wsm/scheduling.hpp b/runtime/wsm/scheduling.hpp
+index 59d6286..02c9a94 100644
+--- a/runtime/wsm/scheduling.hpp
++++ b/runtime/wsm/scheduling.hpp
+@@ -31,6 +31,38 @@ inline ByteRange texels(const md_image& t, unsigned mip) {
+     return {reinterpret_cast<const void*>(base + t.offset[mip]),
+             uint64_t(t.stride[mip]) * std::max(1u, t.height >> mip)};
+ }
++// A texture's view can start partway through an allocation, or its
++// highest mip can overlap a target even when the two base pointers differ.
++// Refuse partial feedback before scheduling a draw, not just at a batch edge.
++inline bool aliases_target(const md_input& m, const md_image& image) {
++    if (!image.base)
++        return false;
++    if (!image.mip_count || image.mip_count > 16)
++        return true;
++    const auto target = storage(m);
++    for (unsigned j = 0; j < image.mip_count; ++j)
++        if (target.intersects(texels(image, j)))
++            return true;
++    return false;
++}
++
++// Slots are persistent, but only a previously generated empty SRV/sampler
++// pair is ever reused. Neither resource addresses nor guest keys are cached.
++template <size_t N> struct EmptySlots {
++    bool empty[N]{};
++    uint64_t reused = 0, written = 0;
++    bool needs_write(size_t i, bool now_empty) {
++        if (i >= N)
++            throw std::runtime_error("descriptor slot out of range");
++        if (now_empty && empty[i]) {
++            ++reused;
++            return false;
++        }
++        empty[i] = now_empty;
++        ++written;
++        return true;
++    }
++};
+ inline bool same(const md_input& a, const md_input& b) {
+     return a.target == b.target && a.width == b.width && a.height == b.height && a.pitch == b.pitch &&
+            a.format == b.format;
+diff --git a/tests/scheduling.cpp b/tests/scheduling.cpp
+index c1df83f..9e9e865 100644
+--- a/tests/scheduling.cpp
++++ b/tests/scheduling.cpp
+@@ -39,6 +39,33 @@ int main() {
+     tex.offset[1] = 768;
+     tex.stride[0] = 32;
+     tex.stride[1] = 16;
++    assert(!aliases_target(a.meta, tex));
++    assert(!aliases_target(b.meta, tex)); // adjacent byte ranges
++    assert(aliases_target(c.meta, tex));  // partial overlap, distinct pointers
++    auto mipTarget = pass(space.data() + 1290);
++    assert(aliases_target(mipTarget.meta, tex)); // only the second mip aliases
++    auto missing = tex;
++    missing.base = nullptr;
++    assert(!aliases_target(c.meta, missing));
++    auto bad = tex;
++    bad.base = reinterpret_cast<const uint8_t*>(UINTPTR_MAX - 15);
++    assert(aliases_target(c.meta, bad));
++    EmptySlots<2> descriptors;
++    assert(descriptors.needs_write(0, true)); // initialize before reuse
++    assert(!descriptors.needs_write(0, true));
++    assert(descriptors.needs_write(1, true));
++    assert(descriptors.needs_write(0, false));
++    assert(descriptors.needs_write(0, false)); // nonempty slots are always rewritten
++    assert(descriptors.needs_write(0, true));
++    assert(!descriptors.needs_write(1, true));
++    assert(descriptors.reused == 2 && descriptors.written == 5);
++    bool refused = false;
++    try {
++        descriptors.needs_write(2, false);
++    } catch (const std::runtime_error&) {
++        refused = true;
++    }
++    assert(refused);
+     plan.add(a, true);
+     assert(plan.reads.size() == 2 && plan.writes.size() == 1);
+     assert(!plan.dependent(b, true));
+@@ -120,5 +147,5 @@ int main() {
+     space[1281] = 0;
+     assert(cache.reuse(one));
+     assert(!cache.reuse(one)); // different Load input this time
+-    std::puts("PASS overlap, adjacency, old-input/new-output, mip aliases, capacities, reset");
++    std::puts("PASS overlap, mip feedback, descriptor reuse/reset, adjacency, capacities");
+ }

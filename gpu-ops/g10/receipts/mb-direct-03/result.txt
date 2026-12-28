@@ -1,0 +1,85 @@
+session=1 console=1
+path=0 internal=1 tech=2147483648 size=1600x2560 refresh=60000/1000 hz=60 x=0 y=0
+internal_mode_max_hz=120
+path=1 internal=0 tech=10 size=3840x2160 refresh=59995/1000 hz=60 x=1600 y=0
+test120=0
+apply120=0
+active
+path=0 internal=1 tech=2147483648 size=1600x2560 refresh=120000/1000 hz=120 x=0 y=0
+internal_mode_max_hz=120
+path=1 internal=0 tech=10 size=3840x2160 refresh=59995/1000 hz=60 x=1600 y=0
+GPU=Qualcomm(R) Adreno(TM) 8cx Gen 3 flip=discard buffers=2 queue=direct WSM=BGRA8 port=8081
+statistics_HRESULT=887a000b
+visible=1 foreground=0 internal=1 seq=2557 id=1
+screen=pre-focus mae=0 over8=0 seq=2557 id=1
+focus_click=2 active=1
+finder_x=169
+screen=home mae=0 over8=0 seq=2570 id=14
+screen=menu mae=0 over8=0 seq=2572 id=15
+screen=escape mae=0 over8=0 seq=2578 id=21
+screen=keyboard mae=0 over8=0 seq=2597 id=40
+finder_x=169
+cycle=0 elapsed_s=12.0314
+finder_x=169
+block=1 app=finder elapsed=6000.7 events=720 fresh_inc_settle=99 position=168 lost=0
+block=2 app=finder elapsed=6000.72 events=720 fresh_inc_settle=100 position=167 lost=0
+screen=finder-0 mae=0 over8=0 seq=2809 id=252
+screen=safari-top mae=0 over8=0 seq=2915 id=358
+block=3 app=safari elapsed=6000.87 events=360 fresh_inc_settle=113 position=19 lost=0
+block=4 app=safari elapsed=6001.21 events=360 fresh_inc_settle=123 position=19 lost=0
+screen=safari-0 mae=0 over8=0 seq=3174 id=617
+finder_x=167
+screen=hold-1 mae=0 over8=0 seq=3179 id=623
+screen=hold-2 mae=0 over8=0 seq=3179 id=623
+screen=hold-3 mae=0 over8=0 seq=3179 id=623
+screen=hold-4 mae=0 over8=0 seq=3180 id=624
+screen=hold-5 mae=0 over8=0 seq=3180 id=624
+screen=hold-6 mae=0 over8=0 seq=3181 id=624
+cycle=1 elapsed_s=180.413
+finder_x=167
+block=5 app=finder elapsed=6000.3 events=720 fresh_inc_settle=96 position=166 lost=0
+block=6 app=finder elapsed=6000.66 events=720 fresh_inc_settle=100 position=165 lost=0
+screen=finder-1 mae=0 over8=0 seq=3381 id=824
+block=7 app=safari elapsed=6000.12 events=360 fresh_inc_settle=134 position=19 lost=0
+block=8 app=safari elapsed=6000.94 events=360 fresh_inc_settle=132 position=19 lost=0
+screen=safari-1 mae=0 over8=0 seq=3686 id=1130
+finder_x=165
+screen=hold-7 mae=0 over8=0 seq=3691 id=1135
+screen=hold-8 mae=0 over8=0 seq=3692 id=1136
+screen=hold-9 mae=0 over8=0 seq=3692 id=1136
+screen=hold-10 mae=0 over8=0 seq=3693 id=1137
+screen=hold-11 mae=0 over8=0 seq=3693 id=1137
+screen=hold-12 mae=0 over8=0 seq=3694 id=1137
+cycle=2 elapsed_s=360.408
+finder_x=165
+block=9 app=finder elapsed=6001.13 events=720 fresh_inc_settle=100 position=164 lost=0
+block=10 app=finder elapsed=6000.06 events=720 fresh_inc_settle=99 position=163 lost=0
+screen=finder-2 mae=0 over8=0 seq=3897 id=1340
+block=11 app=safari elapsed=6000.57 events=360 fresh_inc_settle=132 position=19 lost=0
+block=12 app=safari elapsed=6000.27 events=360 fresh_inc_settle=133 position=19 lost=0
+screen=safari-2 mae=0 over8=0 seq=4202 id=1646
+finder_x=163
+screen=hold-13 mae=0 over8=0 seq=4208 id=1652
+screen=hold-14 mae=0 over8=0 seq=4209 id=1653
+screen=hold-15 mae=0 over8=0 seq=4209 id=1653
+screen=hold-16 mae=0 over8=0 seq=4210 id=1654
+screen=hold-17 mae=0 over8=0 seq=4210 id=1654
+cycle=3 elapsed_s=534.004
+finder_x=163
+block=13 app=finder elapsed=6001.44 events=720 fresh_inc_settle=93 position=162 lost=0
+block=14 app=finder elapsed=6000.42 events=720 fresh_inc_settle=98 position=161 lost=0
+screen=finder-3 mae=0 over8=0 seq=4405 id=1848
+block=15 app=safari elapsed=6000.22 events=360 fresh_inc_settle=131 position=19 lost=0
+block=16 app=safari elapsed=6000.45 events=360 fresh_inc_settle=131 position=-1 lost=0
+screen=safari-3 mae=0 over8=0 seq=4709 id=2153
+finder_x=161
+screen=idle-menu mae=0 over8=0 seq=4725 id=2168
+screen=idle-return mae=0 over8=0 seq=4731 id=2174
+desktop_ms=603996 frames=2175 last=4731 statsId=2174
+retired=2175 occluded=0 stats_errors=1 bad_heartbeats=0 acked=2264 input_failures=0 wheel=2880 merges=1817 wheel_in=138240 wheel_out=138240
+restore_result=0
+restored
+path=0 internal=1 tech=2147483648 size=1600x2560 refresh=60000/1000 hz=60 x=0 y=0
+internal_mode_max_hz=120
+path=1 internal=0 tech=10 size=3840x2160 refresh=59995/1000 hz=60 x=1600 y=0
+PASS

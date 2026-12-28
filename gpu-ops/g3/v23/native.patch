@@ -1,0 +1,85 @@
+--- a/kernel/hostlink.cpp
++++ b/kernel/hostlink.cpp
+@@ -176,6 +176,7 @@
+   bool gone = false;  // its connection ended (under g_lock)
+   bool sample_clock = false;  // a client on another clock asked for a time sample
+   bool host_shown = true;  // it takes the pictures the GPU's host shows itself too (under g_lock)
++  bool raw = false;  // IDRW opt-in; the client owns downstream colour conversion
+   bool wants_cursor = false;  // opted into 'IDCB'/'IDCP' via 'IDCU' (under g_lock)
+   bool wants_color = false;  // opted into 'IDCX' via 'IDCO' (under g_lock)
+ };
+@@ -355,6 +356,11 @@
+       client->host_shown = w[0] == 0;
+       pthread_mutex_unlock(&g_lock);
+       continue;
++    } else if (magic == 0x57524449u) {  // IDRW v1 (20 bytes)
++      pthread_mutex_lock(&g_lock);
++      client->raw = (w[0] == 1);
++      pthread_mutex_unlock(&g_lock);
++      continue;
+     } else if (magic == kCursorOptInMagic) {
+       pthread_mutex_lock(&g_lock);
+       client->wants_cursor = w[0] != 0;
+@@ -403,7 +409,33 @@
+ 
+ uint64_t now_ms() { return now_us() / 1000ULL; }
+ 
+-// Reads the picture into `out` as RGBA. Returns a hash of it, or 0 if there is none.
++// Return an independent, row-tight snapshot. Preserve front_lock's cpu_reads
++// synchronization and release its hold before doing socket or D3D12 work.
++bool scan_native(std::vector<uint8_t>* out, uint32_t* hdr) {
++  auto lock = g_scanout_lock.load();
++  auto unlock = g_scanout_unlock.load();
++  Picture p{};
++  if (!lock || !unlock || !lock(&p)) return false;
++  const size_t row = size_t(p.width) * (p.rgba16f ? 8u : 4u);
++  if (!p.pixels || p.width != 1280 || p.height != 800 || p.bytes_per_row < row) {
++    unlock();
++    return false;
++  }
++  out->resize(row * p.height);
++  if (p.bytes_per_row == row) {
++    memcpy(out->data(), p.pixels, row * p.height);
++  } else {
++    for (unsigned y = 0; y < p.height; y++)
++      memcpy(out->data() + y * row, p.pixels + y * p.bytes_per_row, row);
++  }
++  unlock();
++  hdr[0] = p.rgba16f ? 0x48464449u : 0x424e4449u; // IDFH (RGhA), IDNB (BGRA)
++  hdr[1] = p.width;
++  hdr[2] = p.height;
++  return true;
++}
++
++// Legacy IDFB output: leave non-opted-in clients unchanged.
+ uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
+   auto lock = g_scanout_lock.load();
+   auto unlock = g_scanout_unlock.load();
+@@ -523,6 +555,7 @@
+     bool power_changed = false;
+     int sensor = 0;
+     bool cursor_img = false;
++    bool raw = false;
+     bool cursor_pos_changed = false;
+     bool color_changed = false;
+     float color[9];
+@@ -643,6 +676,7 @@
+         p.send_lights = false;
+       }
+     }
++    raw = client.raw;
+     pthread_mutex_unlock(&g_lock);
+     if (gone) break;
+     if (hdr[0] && hdr[0] != kCursorImageMagic) {
+@@ -658,6 +692,11 @@
+     }
+     pacer.note_scan(now_us(), scan_cap_fps);
+     uint32_t w = 0, h = 0;
++    if (raw && scan_native(&out, hdr)) {
++      hdr[3] = seen;
++      if (!write_all(fd, hdr, sizeof hdr) || !write_all(fd, out.data(), out.size())) break;
++      continue;
++    }
+     uint64_t hash = scan(&out, &w, &h);
+     if (!hash || hash == sent_hash) continue;  // nothing to show, or the same picture again
+     sent_hash = hash;

@@ -1,0 +1,90 @@
+diff --git a/clients/WSMWindow/window/main.cpp b/clients/WSMWindow/window/main.cpp
+index 2ace46d..bdbedf5 100755
+--- a/clients/WSMWindow/window/main.cpp
++++ b/clients/WSMWindow/window/main.cpp
+@@ -21,7 +21,7 @@ int keyCode(unsigned k){
+     }
+ }
+ struct Input {
+-    struct Item { std::string json; bool move; };
++    struct Item { std::string json; bool move; int vx=0,vy=0; };
+     std::deque<Item> pending;
+     std::mutex mutex;
+     std::condition_variable ready;
+@@ -37,6 +37,27 @@ struct Input {
+         }
+         pending.push_back({std::move(s),motion});ready.notify_one();
+     }
++    std::atomic<unsigned> merged{0}, wheelEvents{0};
++    std::atomic<long long> wheelIn{0},wheelSent{0};
++    void wheel(int x,int y){
++        std::lock_guard<std::mutex> guard(mutex);
++        if(done || (!x && !y))return;
++        ++wheelEvents;
++        wheelIn+=y;
++        // Merge adjacent not-yet-dispatched deltas, never across a key, a
++        // button or a direction reversal. The panel accepts up to 8 units.
++        if(!pending.empty()){
++            auto& tail=pending.back();
++            if(((x && !y && !tail.vy && tail.vx*x>0)||
++                (y && !x && !tail.vx && tail.vy*y>0)) &&
++               std::abs(tail.vx+x)<=3200 && std::abs(tail.vy+y)<=3200){
++                tail.vx+=x;tail.vy+=y;++merged;return;
++            }
++        }
++        if(pending.size()>=64){++lost;return;}
++        pending.push_back({"",false,x,y});
++        ready.notify_one();
++    }
+     void close(){
+         std::lock_guard<std::mutex> guard(mutex);
+         pending.clear();done=true;ready.notify_all();
+@@ -54,11 +75,16 @@ struct Input {
+                     return;
+                 }
+                 auto x=std::move(pending.front());pending.pop_front();guard.unlock();
++                if(x.vx||x.vy){
++                    char packet[144];
++                    std::snprintf(packet,sizeof packet,R"({"kind":"wheel","dx":%.6f,"dy":%.6f})",x.vx/800.,x.vy/800.);
++                    x.json=packet;
++                }
+                 if(x.json.find("\"press\"")!=x.json.npos)button=true;
+                 try{
+                     auto reply=c.call(L"/api/hid",{},x.json);
+                     if(reply.code!=204)throw std::runtime_error("input not accepted");
+-                    ++ack;
++                    ++ack;wheelSent+=x.vy;
+                     if(x.json.find("\"release\"")!=x.json.npos)button=false;
+                 }catch(...){
+                     ++lost;
+@@ -160,10 +186,8 @@ struct App {
+             mouse(msg,w,l);return 0;
+         case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:{
+             if(!allowed())return 0;
+-            double n=std::clamp(double(GET_WHEEL_DELTA_WPARAM(w))/800.,-.4,.4);
+-            char buf[144];
+-            std::snprintf(buf,sizeof buf,R"({"kind":"wheel","dx":%.6f,"dy":%.6f})",msg==WM_MOUSEHWHEEL?n:0.,msg==WM_MOUSEWHEEL?-n:0.);
+-            keys.send(buf);return 0;}
++            const int delta=std::clamp(int(GET_WHEEL_DELTA_WPARAM(w)),-320,320);
++            keys.wheel(msg==WM_MOUSEHWHEEL?delta:0,msg==WM_MOUSEWHEEL?-delta:0);return 0;}
+         case WM_CLOSE:quit=true;return 0;
+         case WM_DESTROY:quit=true;return 0;
+         case WM_CONTEXTMENU:return 0;
+diff --git a/clients/WSMWindow/window/presenter.hpp b/clients/WSMWindow/window/presenter.hpp
+index 7e8578f..cfaa7ff 100755
+--- a/clients/WSMWindow/window/presenter.hpp
++++ b/clients/WSMWindow/window/presenter.hpp
+@@ -151,6 +151,13 @@ public:
+         check(commands->Close(),"initial close");
+     }
+     ~Presenter(){try{wait(serial);}catch(...){}}
++    HRESULT stats(DXGI_FRAME_STATISTICS &v){return swap->GetFrameStatistics(&v);}
++    UINT presentId(){UINT id=0;check(swap->GetLastPresentCount(&id),"present counter");return id;}
++    bool onOutput(HMONITOR which){
++        ComPtr<IDXGIOutput> out;
++        if(FAILED(swap->GetContainingOutput(&out)))return false;
++        DXGI_OUTPUT_DESC d{};return SUCCEEDED(out->GetDesc(&d))&&d.Monitor==which&&d.AttachedToDesktop;
++    }
+     void put(const Pixels& pixels) {
+         if(pixels.size()!=frameSize)throw std::runtime_error("unexpected source geometry");
+         if(ready.h && !verify){

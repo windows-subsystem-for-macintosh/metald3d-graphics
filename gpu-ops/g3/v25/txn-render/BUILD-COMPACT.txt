@@ -1,0 +1,8 @@
+md5src/plugin-46f6b8a04411d7ad/src.tgz 29606 46f6b8a04411d7ad86cde8c9855756ee90d03fa6d6770fa16e601ca23d3680a2
+g++ rc 0 22ee40c392e54e6bc7200a6bef2c132ffdbf1e90368a3c682917eb7492fa4025  libmetald3d.so
+ 
+/mnt/d/WSM/MetalD3D/build/wsm/b11.so 238968 22ee40c392e54e6bc7200a6bef2c132ffdbf1e90368a3c682917eb7492fa4025
+verified /mnt/d/WSM/MetalD3D/build/wsm/pkg-d programs 126 qualified pairs 5
+1123fe7eff14fa9c8c1edc191f16fd9c13a18dd1ae4afac854161c88d1a10c40  /mnt/d/WSM/MetalD3D/build/wsm/pkg-d/manifest.json
+8f02776e07be7d5dd69c8dbdc99f9312a753d14960f4525187abc89528c63637  /mnt/d/WSM/MetalD3D/build/wsm/pkg-d/r1/policy.txt
+ee7d92064447af4142fba36ff073097049db05689167e6f5b7524becd5d3ca01  /mnt/d/WSM/MetalD3D/build/wsm/compact-compiler.py

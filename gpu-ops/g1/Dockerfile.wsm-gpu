@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# WSM GPU image: the macOS-profile launcher's parts plus the Linux ARM64 GPU stack,
+# on an Ubuntu 24.04 base. The bookworm base of wsm-idroid:mac-dev carries Mesa 22.3,
+# whose Lavapipe is below metal2vulkan's floor — it lacks the descriptor-indexing
+# features (runtimeDescriptorArray, the partially-bound and update-after-bind bindings,
+# the non-uniform and dynamic indexing features) and the update-after-bind limits the
+# runtime requires of every device. Ubuntu 24.04's Mesa 25.2 is the version that
+# passed the host's harness and the GPU link's handshake. ikernel and fwprep come
+# from the bookworm image and run on 24.04's newer glibc (forward compatible); the
+# GPU parts are the ones scripts/build-gpu-linux.sh built.
+# Built from a staging context (scripts/build-wsm-gpu-image.sh stages it, because the
+# repo's .dockerignore excludes build/ and work/).
+FROM wsm-idroid:mac-dev AS parts
+FROM ubuntu:24.04
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+      ca-certificates python3 python3-pil tini libvulkan1 mesa-vulkan-drivers vulkan-tools \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=parts /usr/local/bin/ikernel /usr/local/bin/ikernel
+COPY --from=parts /usr/local/bin/fwprep /usr/local/bin/fwprep
+COPY --from=parts /opt/idroid /opt/idroid
+COPY --from=parts /usr/share/doc/idroid /usr/share/doc/idroid
+COPY gpu/lib/libreims_vgpu.so /opt/idroid/gpu/lib/libreims_vgpu.so
+COPY gpu/bin/reims-vgpu-compile /opt/idroid/gpu/bin/reims-vgpu-compile
+COPY gpu/bin/gpu-host /opt/idroid/gpu/bin/gpu-host
+COPY gpu/bin/gpu-link-probe /opt/idroid/gpu/bin/gpu-link-probe
+COPY gpu/LICENSES.txt /opt/idroid/gpu/LICENSES.txt
+COPY docker/wsm-gpu-entrypoint.sh /opt/idroid/docker/wsm-gpu-entrypoint.sh
+RUN chmod 755 /opt/idroid/gpu/bin/* /opt/idroid/docker/wsm-gpu-entrypoint.sh
+ENV IDROID_DATA=/data \
+    IDROID_DEVICE=iPhone14,7 \
+    IDROID_PANEL_BIND=0.0.0.0 \
+    IDROID_PANEL_PORT=27042 \
+    IDROID_WEB_PORT=8080 \
+    IDROID_REFRESH=60
+VOLUME ["/data"]
+EXPOSE 8080 27042 27043
+# The host's rpath ($ORIGIN/../lib:$ORIGIN) finds libreims_vgpu.so beside it; the
+# compile helper beside the host executable is the library's own search. The Vulkan
+# loader finds the Lavapipe ICD by its manifest (the entrypoint names it for
+# WSM_GPU=lavapipe).
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/opt/idroid/docker/wsm-gpu-entrypoint.sh"]

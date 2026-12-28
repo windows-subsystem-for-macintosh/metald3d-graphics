@@ -1,0 +1,14 @@
+--- a/launch.py
++++ b/launch.py
+@@ -84,7 +84,10 @@
+         for rel in PATCHES:
+             patch = (HERE / rel).resolve()
+             files[patch.name] = hashlib.sha256(patch.read_bytes()).hexdigest()
+-            subprocess.run(['git', 'apply', '--whitespace=error-all', str(patch)], cwd=src, check=True)
++            data = patch.read_bytes()
++            if rel == 'ipc/v15-ipc.patch' and b'\r\n' not in (src/'kernel/ipc.cpp').read_bytes():
++                data = data.replace(b'\r\n', b'\n')
++            subprocess.run(['git', 'apply', '--whitespace=error-all', '-'], input=data, cwd=src, check=True)
+         for rel in TOOLS:
+             (root/rel).parent.mkdir(parents=True, exist_ok=True)
+             code = (HERE/rel).read_bytes()

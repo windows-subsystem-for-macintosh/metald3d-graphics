@@ -1,0 +1,308 @@
+--- a/kernel/log.h
++++ b/kernel/log.h
+@@ -18,6 +18,9 @@
+   kCaller = 1u << 6,   // with trap: the guest return address of each call
+   kFrames = 1u << 7,   // the display: swaps a second and how long each waited for its picture;
+                        // a moving finger's samples a second and how they were spaced
++  kIpc = 1u << 8,      // v11 diagnosis (--log ipctrace): bounded correlation records on the
++                       // message path. Global like kMissing/kFrames (not gated by --only);
++                       // one compact line per event, no message bodies or credentials.
+ };
+ 
+ extern uint32_t g_log_mask;
+--- a/kernel/main.cpp
++++ b/kernel/main.cpp
+@@ -79,7 +79,7 @@
+   struct { const char* n; Log l; } kNames[] = {
+       {"trap", Log::kTrap}, {"missing", Log::kMissing}, {"load", Log::kLoad},
+       {"vm", Log::kVm}, {"path", Log::kPath}, {"enter", Log::kEnter}, {"caller", Log::kCaller},
+-      {"frames", Log::kFrames}};
++      {"frames", Log::kFrames}, {"ipctrace", Log::kIpc}};
+   char buf[256];
+   snprintf(buf, sizeof buf, "%s", s);
+   char* save = nullptr;
+--- a/kernel/ipc.h
++++ b/kernel/ipc.h
+@@ -24,6 +24,11 @@
+ // KERN_NO_SPACE instead of exhausting the global port table. Incoming MOVE_RECEIVE and
+ // PORT_DESTROYED transfers still deliver above this threshold so in-flight rights are not lost.
+ inline constexpr uint32_t kMaxTaskRecvPorts = 16384;
++
++// v11 diagnosis (--log ipctrace): a process-wide sequence and the current guest process's
++// name, for the bounded message-path correlation records in ipc.cpp and iokit.cpp.
++uint32_t ipc_trace_seq();
++const char* ipc_proc_name();
+ void processor_set_counts(uint32_t& tasks, uint32_t& threads);
+ bool port_space_basic_info(int t, uint32_t& table_size, uint32_t& inuse);
+ 
+--- a/kernel/ipc.cpp
++++ b/kernel/ipc.cpp
+@@ -27,9 +27,21 @@
+ #include "threads.h"
+ #include "vm.h"
+ 
++namespace idroid { extern char g_exe_path[1024]; }
++
+ namespace idroid::ipc {
+-namespace {
+ 
++uint32_t ipc_trace_seq() {
++  static std::atomic<uint32_t> seq{0};
++  return seq.fetch_add(1, std::memory_order_relaxed);
++}
++
++const char* ipc_proc_name() {
++  const char* slash = strrchr(g_exe_path, '/');
++  return slash ? slash + 1 : g_exe_path;
++}
++
++namespace {
+ // ---- shared tables ---------------------------------------------------------------------
+ 
+ enum class Kind : uint8_t { kNormal, kSet, kTimer, kKobj };
+@@ -1152,11 +1164,15 @@
+ void enqueue(uint32_t id, Msg* m) {
+   Port& p = g->ports[id];
+   if (!p.alive) {
++    ILOG(kIpc, "ipc-enq-dead seq %u msg %u from-pid %d proc %s -> port %u (dead, dropped)", ipc_trace_seq(),
++         m->id, m->sender_pid, ipc_proc_name(), id);
+     destroy_msg(m);
+     return;
+   }
+   ILOG(kTrap, "  enqueue id %u -> port %u (recv task %d, hook task %d, in %u sets, queued %u)", m->id, id,
+        p.recv_task, p.hook_task, p.nsets, p.count);
++  ILOG(kIpc, "ipc-enq seq %u msg %u from-pid %d proc %s -> port %u gen %u recv-task %d nsets %u q %u",
++       ipc_trace_seq(), m->id, m->sender_pid, ipc_proc_name(), id, p.gen, p.recv_task, p.nsets, p.count);
+   if (log_on(Log::kTrap)) log_message_strings(m);
+   if (log_on(Log::kLoad)) {
+     for (uint32_t i = 0; i < m->ndesc; ++i)
+@@ -1904,10 +1920,13 @@
+     m->reply_right = R_SEND;
+   }
+   const uint32_t reply_port = m->reply.port;
++  const uint32_t reply_gen = m->reply.gen;
+   const uint8_t reply_right = m->reply_right;
+   meta.reply_name = insert(reply_port, m->reply.gen, reply_right);
+   m->reply.port = 0;
+   m->reply.gen = 0;
++  ILOG(kIpc, "ipc-reply-right seq %u msg %u: reply was id %u gen %u right %u -> local name %u", ipc_trace_seq(),
++       m->id, reply_port, reply_gen, static_cast<unsigned>(reply_right), meta.reply_name);
+   note_inserted_right(meta, reply_port, reply_right, meta.reply_name);
+   const uint32_t voucher_port = m->voucher_port;
+   m->voucher_port = 0;
+@@ -2136,6 +2155,7 @@
+     uint32_t seq = 0;
+     Port* waitp_ptr = nullptr;
+     Msg* got = nullptr;
++    uint32_t rseq = 0;
+     CopyoutMeta meta{};
+     {
+       IpcHold h;
+@@ -2178,6 +2198,9 @@
+             }
+             *out_size = need;
+             if (out_more) *out_more = true;
++            ILOG(kIpc,
++                 "ipc-rcv-big seq %u tid %d pid %d proc %s name %#x id %u msg %u need %u cap %u: stays queued",
++                 ipc_trace_seq(), gettid(), g->tasks[g_task].pid, ipc_proc_name(), name, id, m->id, need, cap);
+             return MACH_RCV_TOO_LARGE;
+           }
+           p.head = m->next;
+@@ -2185,10 +2208,15 @@
+           --p.count;
+           if (!p.head) port_clear_ready(p);
+           if (p.count < p.qlimit) on_queue_space(id);
++          ILOG(kIpc,
++               "ipc-rcv-drop seq %u tid %d pid %d proc %s name %#x id %u msg %u need %u cap %u: dropped",
++               ipc_trace_seq(), gettid(), g->tasks[g_task].pid, ipc_proc_name(), name, id, m->id, need, cap);
+           destroy_msg(m);
+           if (out_more) *out_more = e->pset ? (waitp.ready_head != nullptr) : (p.head != nullptr);
+           return MACH_RCV_TOO_LARGE;
+         }
++        rseq = ipc_trace_seq();
++        const uint32_t qbefore = p.count;
+         p.head = m->next;
+         if (!p.head) p.tail = nullptr;
+         --p.count;
+@@ -2198,6 +2226,9 @@
+         meta.size = msg_bytes;
+         *out_size = meta.size;
+         got = m;
++        ILOG(kIpc, "ipc-rcv seq %u tid %d pid %d proc %s name %#x id %u msg %u size %u q %u->%u nsets %u", rseq,
++             gettid(), g->tasks[g_task].pid, ipc_proc_name(), name, id, m->id, msg_bytes, qbefore, p.count,
++             g->ports[id].nsets);
+         if (out_more) *out_more = e->pset ? (waitp.ready_head != nullptr) : (p.head != nullptr);
+       } else {
+         if (out_more) *out_more = false;
+@@ -2212,7 +2243,11 @@
+       }
+     }
+     if (got) {
+-      if (uint64_t err = finish_copyout_msg(got, meta, buf, options, aux)) return err;
++      const uint32_t gmid = got->id;
++      uint64_t cerr = finish_copyout_msg(got, meta, buf, options, aux);
++      ILOG(kIpc, "ipc-copyout seq %u tid %d msg %u size %u seqno %u err %#llx", rseq, gettid(), gmid, meta.size,
++           meta.seqno, cerr ? static_cast<unsigned long long>(cerr) : 0ull);
++      if (cerr) return cerr;
+       if (meta.io_interest) {
+         IpcHold h;
+         activate_io_interest(meta.io_interest);
+@@ -3580,17 +3615,34 @@
+ // mach_port_deallocate of `name` in task t's space, under the IPC lock (name is a real name).
+ int port_deallocate_in(int t, uint32_t name) {
+   Entry* e = entry_in(t, name);
+-  if (!e) return 15;
++  if (!e) {
++    ILOG(kIpc, "ipc-dealloc seq %u task %d name %#x: no entry (ret 15)", ipc_trace_seq(), t, name);
++    return 15;
++  }
+   if (e->dead_urefs) {
++    const uint32_t was = e->dead_urefs;
+     if (--e->dead_urefs == 0) free_name_in(t, name);
++    ILOG(kIpc, "ipc-dealloc seq %u task %d name %#x: dead-name urefs %u->%u%s", ipc_trace_seq(), t, name, was,
++         e->dead_urefs, e->dead_urefs == 0 ? " (name freed)" : "");
+     return 0;
+   }
+   if (e->send_urefs) {
+     uint32_t id = e->port;
+-    if (fixed_kobj(g->ports[id]) && e->send_urefs == 1) return 0;  // keep the task's own ports
++    uint32_t gen = e->port_gen;
++    if (fixed_kobj(g->ports[id]) && e->send_urefs == 1) {
++      ILOG(kIpc, "ipc-dealloc seq %u task %d name %#x: fixed kobj port %u gen %u send-uref kept (ret 0)",
++           ipc_trace_seq(), t, name, id, gen);
++      return 0;  // keep the task's own ports
++    }
++    const uint32_t was = e->send_urefs;
+     --e->send_urefs;
+     drop_send(id);
+-    if (!e->send_urefs && !e->recv && !e->sonce) free_name_in(t, name);
++    const bool freed = !e->send_urefs && !e->recv && !e->sonce;
++    if (freed) free_name_in(t, name);
++    ILOG(kIpc,
++         "ipc-dealloc seq %u task %d name %#x: send right on port %u gen %u urefs %u->%u recv %u sonce %u%s",
++         ipc_trace_seq(), t, name, id, gen, was, e->send_urefs, static_cast<unsigned>(e->recv),
++         static_cast<unsigned>(e->sonce), freed ? " (name freed)" : "");
+     return 0;
+   }
+   if (e->sonce) {
+@@ -3598,10 +3650,17 @@
+     // server answers a commit's sync request this way, by letting go of the right.
+     uint32_t id = e->port;
+     uint32_t gen = e->port_gen;
+-    if (--e->sonce == 0 && !e->recv && !e->send_urefs) free_name_in(t, name);
+-    if (port_alive(id, gen)) notify_send_once(id);
++    const uint32_t was = e->sonce;
++    const bool freed = --e->sonce == 0 && !e->recv && !e->send_urefs;
++    if (freed) free_name_in(t, name);
++    const bool told = port_alive(id, gen);
++    if (told) notify_send_once(id);
++    ILOG(kIpc,
++         "ipc-dealloc seq %u task %d name %#x: send-once on port %u gen %u sonce %u->%u notify-71 %s%s",
++         ipc_trace_seq(), t, name, id, gen, was, e->sonce, told ? "yes" : "no", freed ? " (name freed)" : "");
+     return 0;
+   }
++  ILOG(kIpc, "ipc-dealloc seq %u task %d name %#x: no right (ret 17)", ipc_trace_seq(), t, name);
+   return 17;
+ }
+ }  // namespace
+@@ -4293,6 +4352,8 @@
+   uint8_t right = R_NONE;
+   if (!copyin(dest_name, dest_disposition, &dest_id, &dest_gen, &right) || !dest_id || dest_id == kDead) {
+     drop_send(notifier);
++    ILOG(kIpc, "ipc-ksend seq %u -> name %#x: invalid dest (ret MACH_SEND_INVALID_DEST)", ipc_trace_seq(),
++         dest_name);
+     return MACH_SEND_INVALID_DEST;
+   }
+   uint32_t bits, id;
+@@ -4303,6 +4364,8 @@
+   if (r) {
+     release_right(dest_id, dest_gen, right);
+     drop_send(notifier);
++    ILOG(kIpc, "ipc-ksend seq %u -> name %#x id %u gen %u msg %u size %u: copyin failed (ret %#llx)",
++         ipc_trace_seq(), dest_name, dest_id, dest_gen, id, size, (unsigned long long)r);
+     return r;
+   }
+   m->dest_right = right;
+@@ -4316,29 +4379,50 @@
+     m->starts_io_interest = true;
+   }
+   enqueue(dest_id, m);
++  ILOG(kIpc, "ipc-ksend seq %u -> name %#x id %u gen %u right %u msg %u size %u notifier %llu: q %u",
++       ipc_trace_seq(), dest_name, dest_id, dest_gen, static_cast<unsigned>(right), id, size,
++       (unsigned long long)reply_notifier, g->ports[dest_id].count);
+   return MACH_MSG_SUCCESS;
+ }
+ 
+ static __attribute__((noinline)) uint64_t serve_kobject_message(trap::Ctx& c, const MsgArgs& a,
+                                                                 mig::Kobj kind, uint64_t kdata,
+                                                                 int32_t kpid, uint8_t* buf) {
++  const uint32_t tseq = ipc_trace_seq();
++  const int ktid = c.th ? c.th->host_tid : gettid();
++  ILOG(kIpc,
++       "ipc-kobj-enter seq %u tid %d pid %d proc %s kind %d msg %u size %u -> name %#x local %#x kdata %llu kpid %d",
++       tseq, ktid, g->tasks[g_task].pid, ipc_proc_name(), static_cast<int>(kind), a.id, a.send_size, a.remote,
++       a.local, (unsigned long long)kdata, kpid);
+   mig::Request rq{a.bits, a.send_size, a.remote, a.local, a.voucher, a.id, buf + 24};
+   rq.kobj_data = kdata;
+   rq.kobj_pid = kpid;
+-  if (!mig::parse(rq)) return MACH_SEND_INVALID_DATA;
++  if (!mig::parse(rq)) {
++    ILOG(kIpc, "ipc-kobj-parse-fail seq %u tid %d kind %d msg %u: MACH_SEND_INVALID_DATA", tseq, ktid,
++         static_cast<int>(kind), a.id);
++    return MACH_SEND_INVALID_DATA;
++  }
+   uint8_t reply[4096 + 512];  // an io_connect_method reply carries up to 4096 bytes inband
+   uint32_t rsize = 0;
+   uint64_t reply_notifier = 0;
+   mig::serve(c, kind, rq, reply, sizeof reply, &rsize, &reply_notifier);
+   ILOG(kTrap, "  kobject %d id %u -> reply %u", static_cast<int>(kind), a.id, rsize);
+   uint32_t local_disp = (a.bits >> 8) & 0x1F;
++  uint64_t ksend = 0;
++  bool sent = false;
+   if ((a.local && rsize) || reply_notifier) {
+     uint64_t r = kernel_send(rsize ? a.local : 0, local_disp, reply, rsize, reply_notifier);
++    ksend = r;
++    sent = true;
+     if (r && a.local && rsize) {
++      ILOG(kIpc, "ipc-kobj-exit seq %u tid %d kind %d msg %u reply %u ksend %#llx: reply send failed", tseq, ktid,
++           static_cast<int>(kind), a.id, rsize, (unsigned long long)r);
+       logf("ikernel: MIG %u reply to %#x failed: %#llx", a.id, a.local, (unsigned long long)r);
+       return 0x10000009;  // MACH_SEND_INVALID_REPLY
+     }
+   }
++  ILOG(kIpc, "ipc-kobj-exit seq %u tid %d kind %d msg %u reply %u ksend %#llx%s", tseq, ktid,
++       static_cast<int>(kind), a.id, rsize, (unsigned long long)ksend, sent ? "" : " (no reply port or size)");
+   return MACH_MSG_SUCCESS;
+ }
+ 
+@@ -4470,6 +4554,15 @@
+                   m->dest_send_gen = dest_gen;
+                 }
+                 enqueue(dest_id, m);
++                ILOG(kIpc,
++                     "ipc-send seq %u tid %d pid %d proc %s msg %u size %u -> name %#x id %u gen %u right %u"
++                     " recv-task %d recv-pid %d q %u nsets %u",
++                     ipc_trace_seq(), gettid(), g->tasks[g_task].pid, ipc_proc_name(), a.id, a.send_size,
++                     a.remote, dest_id, dest_gen, static_cast<unsigned>(right), g->ports[dest_id].recv_task,
++                     g->ports[dest_id].recv_task >= 0 && g->tasks[g->ports[dest_id].recv_task].used
++                         ? g->tasks[g->ports[dest_id].recv_task].pid
++                         : -1,
++                     g->ports[dest_id].count, g->ports[dest_id].nsets);
+               } else {
+                 release_right(dest_id, dest_gen, right);
+               }
+--- a/kernel/iokit.cpp
++++ b/kernel/iokit.cpp
+@@ -6317,6 +6317,12 @@
+         for (uint32_t k = 0; k < nref && k < 8; ++k) rd.u64();
+       }
+       uint32_t selector = rd.u32();
++      ILOG(kIpc,
++           "ipc-iokit-call seq %u tid %d pid %d proc %s kind %d mig %u sel %u class %s type %u node %u"
++           " event-port %d gpu-client %d",
++           ipc::ipc_trace_seq(), gettid(), proc::self_pid(), ipc::ipc_proc_name(), static_cast<int>(kind), rq.id,
++           selector, conn ? g_nodes[conn->node].cls.c_str() : "-", conn ? conn->type : 0u, conn ? conn->node : 0u,
++           event_port ? 1 : 0, gpu_client ? 1 : 0);
+       // GPU calls carry at most kScalars words on the link. Copy from the (possibly
+       // unaligned) message as before, keeping larger calls on the ordinary path.
+       const uint32_t input_count = rd.u32();

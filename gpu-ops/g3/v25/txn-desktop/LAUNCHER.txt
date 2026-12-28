@@ -1,0 +1,13 @@
+cwd D:\WSM
+command .\WSM-MetalD3D.cmd --check
+exit 0
+WSM - MetalD3D / Qualcomm Adreno / guest rendering
+Renderer: adaptive | Scanout: legacy | transfer: IDFB | refresh cap: 24 | CPU workers: 6
+MetalD3D: adaptive | 126 shader variants | 11 qualified pairs | 3fd1e82a1470819f
+Offline patch and package checks passed. 4237935 bytes SHA256 d204f5bccfadb706602ae0a711765cf618c499072a76c5ff1d7a07eaca9c8b84
+command .\WSM-MetalD3D.cmd --check --preset compact --renderer hardware
+exit 0
+WSM - MetalD3D / Qualcomm Adreno / guest rendering
+Renderer: hardware | Scanout: legacy | transfer: IDFB | refresh cap: 24 | CPU workers: 6
+MetalD3D: hardware | 126 shader variants | 5 qualified pairs | 1123fe7eff14fa9c
+Offline patch and package checks passed. 4211003 bytes SHA256 11c4ed80d1f277cadfec4dec8ac5b52b3213f495c00d19483a4aab87d9cb9f5b

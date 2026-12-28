@@ -1,0 +1,1 @@
+Adreno active=120Hz display=1600x2560 session=1 instances=1

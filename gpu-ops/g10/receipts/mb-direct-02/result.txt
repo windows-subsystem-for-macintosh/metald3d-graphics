@@ -1,0 +1,81 @@
+session=1 console=1
+path=0 internal=1 tech=2147483648 size=1600x2560 refresh=60000/1000 hz=60 x=0 y=0
+internal_mode_max_hz=120
+path=1 internal=0 tech=10 size=3840x2160 refresh=59995/1000 hz=60 x=1600 y=0
+test120=0
+apply120=0
+active
+path=0 internal=1 tech=2147483648 size=1600x2560 refresh=120000/1000 hz=120 x=0 y=0
+internal_mode_max_hz=120
+path=1 internal=0 tech=10 size=3840x2160 refresh=59995/1000 hz=60 x=1600 y=0
+GPU=Qualcomm(R) Adreno(TM) 8cx Gen 3 flip=discard buffers=2 queue=direct WSM=BGRA8 port=8081
+statistics_HRESULT=887a000b
+visible=1 foreground=0 internal=1 seq=648 id=1
+screen=pre-focus mae=0 over8=0 seq=648 id=1
+focus_click=2 active=1
+finder_x=177
+screen=home mae=0 over8=0 seq=659 id=12
+screen=menu mae=0 over8=0 seq=661 id=13
+screen=escape mae=0 over8=0 seq=666 id=18
+screen=keyboard mae=0 over8=0 seq=682 id=34
+finder_x=177
+cycle=0 elapsed_s=13.3923
+finder_x=177
+block=1 app=finder elapsed=6000.23 events=720 fresh_inc_settle=70 position=176 lost=0
+block=2 app=finder elapsed=6000.11 events=720 fresh_inc_settle=72 position=175 lost=0
+screen=finder-0 mae=0 over8=0 seq=836 id=188
+screen=safari-top mae=0 over8=0 seq=870 id=223
+block=3 app=safari elapsed=6001.28 events=360 fresh_inc_settle=94 position=19 lost=0
+block=4 app=safari elapsed=6001.3 events=360 fresh_inc_settle=96 position=19 lost=0
+screen=safari-0 mae=0 over8=0 seq=1081 id=433
+finder_x=175
+screen=hold-1 mae=0 over8=0 seq=1088 id=441
+screen=hold-2 mae=0 over8=0 seq=1088 id=441
+screen=hold-3 mae=0 over8=0 seq=1088 id=441
+screen=hold-4 mae=0 over8=0 seq=1089 id=442
+screen=hold-5 mae=0 over8=0 seq=1089 id=442
+screen=hold-6 mae=0 over8=0 seq=1090 id=443
+cycle=1 elapsed_s=180.407
+finder_x=175
+block=5 app=finder elapsed=6000.82 events=720 fresh_inc_settle=78 position=174 lost=0
+block=6 app=finder elapsed=6000.67 events=720 fresh_inc_settle=82 position=173 lost=0
+screen=finder-1 mae=0 over8=0 seq=1254 id=607
+block=7 app=safari elapsed=6001.34 events=360 fresh_inc_settle=109 position=19 lost=0
+block=8 app=safari elapsed=6000.93 events=360 fresh_inc_settle=113 position=19 lost=0
+screen=safari-1 mae=0 over8=0 seq=1517 id=869
+finder_x=173
+screen=hold-7 mae=0 over8=0 seq=1524 id=877
+screen=hold-8 mae=0 over8=0 seq=1524 id=877
+screen=hold-9 mae=0 over8=0 seq=1524 id=877
+screen=hold-10 mae=0 over8=0 seq=1525 id=878
+screen=hold-11 mae=0 over8=0 seq=1525 id=878
+screen=hold-12 mae=0 over8=0 seq=1526 id=879
+cycle=2 elapsed_s=360.408
+finder_x=173
+block=9 app=finder elapsed=6000.41 events=720 fresh_inc_settle=98 position=172 lost=0
+block=10 app=finder elapsed=6000.48 events=720 fresh_inc_settle=99 position=171 lost=0
+screen=finder-2 mae=0 over8=0 seq=1727 id=1080
+block=11 app=safari elapsed=6001.67 events=360 fresh_inc_settle=133 position=19 lost=0
+block=12 app=safari elapsed=6000.9 events=360 fresh_inc_settle=126 position=19 lost=0
+screen=safari-2 mae=0 over8=0 seq=2026 id=1379
+finder_x=171
+screen=hold-13 mae=0 over8=0 seq=2034 id=1388
+screen=hold-14 mae=0 over8=0 seq=2034 id=1388
+screen=hold-15 mae=0 over8=0 seq=2034 id=1388
+screen=hold-16 mae=0 over8=0 seq=2035 id=1389
+screen=hold-17 mae=0 over8=0 seq=2035 id=1389
+cycle=3 elapsed_s=534.001
+finder_x=171
+block=13 app=finder elapsed=6001.83 events=720 fresh_inc_settle=98 position=170 lost=0
+block=14 app=finder elapsed=6001.08 events=720 fresh_inc_settle=99 position=169 lost=0
+screen=finder-3 mae=0 over8=0 seq=2235 id=1588
+block=15 app=safari elapsed=6000.82 events=360 fresh_inc_settle=134 position=19 lost=0
+block=16 app=safari elapsed=6000.3 events=360 fresh_inc_settle=129 position=19 lost=0
+screen=safari-3 mae=0 over8=0 seq=2538 id=1892
+finder_x=169
+screen=idle-menu mae=0 over8=0 seq=2552 id=1905
+screen=idle-return mae=0 over8=0 seq=2556 id=1909
+desktop_ms=604018 frames=1909 last=2556 statsId=1909
+retired=1910 occluded=0 stats_errors=1 bad_heartbeats=1 acked=2263 input_failures=0 wheel=2880 merges=1822 wheel_in=138240 wheel_out=138240
+restore_result=0
+ERROR: continuity failure

@@ -1,0 +1,52 @@
+--- a/runner.py
++++ b/runner.py
+@@ -29,7 +29,7 @@
+ 
+ def announce(s):
+     with contextlib.suppress(OSError):
+-        print("WSM20:", s, flush=True)
++        print("WSM21:", s, flush=True)
+ 
+ 
+ def sha256(file):
+@@ -163,8 +163,8 @@
+     sent = collections.Counter()
+     pids = {name: set() for name in old.SERVERS}
+     with (folder/'timeline.jsonl').open('x', encoding='utf8') as out:
+-        while (t := time.monotonic() - start) < 220:
+-            if t > 100 and cap.poll() is not None: break
++        while (t := time.monotonic() - start) < 1810:
++            if cap.poll() is not None: break
+             check(attached.poll() is None and pump.failed is None, 'trace or container exited early')
+             if not early and (pump.early.is_set() or t >= 15):
+                 target = 'trustd'
+@@ -196,6 +196,8 @@
+     archive(folder, image, 'prior')
+     flags = "--log frames,ipctrace --only loginwindow,WindowServer,tccd,trustd"
+     flags += ''.join(' --system-env '+v+'=1' for v in old.ENV)
++    flags += ' --keyboard 0 4660 33 130825 c5c9ac00-f864-4cbe-98f2-bd9280fa0621 WSM-Keyboard'
++    flags += ' --mouse 0 4660 34 873 e79e5456-c731-4d1b-a590-281dfba09b7a WSM-Mouse'
+     env = ["WSM_PROFILE=macos", "WSM_GPU=lavapipe", "WSM_SURFACE_RAM=1024",
+            "WSM_PANEL=1280x800@128", "IDROID_REFRESH=15", "IDROID_ARGS="+flags]
+     old.check_idle(old.COPY)
+@@ -236,7 +238,7 @@
+             raise RuntimeError("start timed out")
+         with (folder/'frames/panel_capture.py').open('rb') as code:
+             cap = subprocess.Popen(['docker', 'exec', '-i', cid, 'python3', '-', CAPTURE_PATH,
+-                                    '--port', '8080', '--seconds', '210'], stdin=code,
++                                    '--port', '8080', '--seconds', '1800'], stdin=code,
+                                    stdout=subprocess.DEVNULL)
+         announce('observing one bounded boot')
+         state['sampling'] = monitor(folder, cid, pump, attached, cap)
+@@ -270,7 +272,10 @@
+     state.update(candidate_pair=bool(panel['candidate_pair']) and verified.returncode == 0,
+                  first_jpeg=bool(panel['first_jpeg']), login_returns=summary['successful_32006'],
+                  ipc_warning=summary['ipc_capture_warning'], review_required=True)
+-    return 0 if state['candidate_pair'] else 2
++    proc = [json.loads(x) for x in (folder/'panel/process.jsonl').read_text().splitlines()]
++    state['finder_samples'] = sum('Finder' in x['procs'] for x in proc)
++    state['dock_samples'] = sum('Dock' in x['procs'] for x in proc)
++    return 0 if state['candidate_pair'] and state['finder_samples'] and state['dock_samples'] else 2
+ 
+ 
+ def main(folder, action):

@@ -1,0 +1,191 @@
+diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
+--- a/kernel/bsd.cpp
++++ b/kernel/bsd.cpp
+@@ -874,7 +874,45 @@
+   return fd;
+ }
+ 
+-Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
++// fs15: metadata only. Each kind has independent success and failure budgets.
++// No paths, guest pointers, lock ranges, ownership fields, or file contents.
++namespace fs15 {
++enum Op : unsigned { Open, Close, Dup, Fcntl, Lock, Wait, Count };
++constexpr unsigned kLimit = 192;
++std::atomic<unsigned> counts[Count][2]{};
++
++bool enabled() {
++  return log_on(Log::kIpc) && !strcmp(ipc::ipc_proc_name(), "trustd");
++}
++
++Sys report(Sys result, Op op, int fd, int cmd = -1, int req = -1, int aux = -1, int lock_err = -1) {
++  if (!enabled()) return result;
++  const int saved = errno;
++  auto& counter = counts[op][result.err != 0];
++  unsigned n = counter.load(std::memory_order_relaxed);
++  while (n <= kLimit && !counter.compare_exchange_weak(n, n + 1, std::memory_order_relaxed)) {}
++  if (n == kLimit) {
++    logf("fs15-cut pid=%d tid=%d op=%u failed=%d limit=%u", proc::self_pid(), gettid(),
++         static_cast<unsigned>(op), result.err != 0, kLimit);
++  } else if (n < kLimit) {
++    // F_GETFL is a post-call snapshot. Do not dup/reopen/close the descriptor:
++    // closing an alias would release the process's record locks.
++    int acc = -1, probe = -1;
++    if (op != Close && op != Wait && fd >= 0 && fd < fileport::kPrivate && fd != kLogFd) {
++      int flags = fcntl(fd, F_GETFL);
++      probe = flags < 0 ? errno : 0;
++      if (flags >= 0) acc = (flags & O_PATH) ? 4 : flags & O_ACCMODE;
++    }
++    logf("fs15 pid=%d tid=%d seq=%u op=%u n=%u fd=%d cmd=%d req=%d aux=%d err=%d host=%d acc=%d probe=%d",
++         proc::self_pid(), gettid(), ipc::ipc_trace_seq(), static_cast<unsigned>(op), n + 1,
++         fd, cmd, req, aux, result.err, lock_err, acc, probe);
++  }
++  errno = saved;
++  return result;
++}
++}  // namespace fs15
++
++Sys open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
+   char gpth[path::kMax];
+   if (int e = copy_in_str(p, gpth, sizeof gpth)) return Sys::fail(e);
+   char host_path[path::kMax];
+@@ -1051,6 +1089,12 @@
+     proc::forget_pty_owner(ptn);
+   ILOG(kPath, "open %s -> %d", host_path, fd);
+   return host(fd);
++}
++
++Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
++  Sys r = open_impl(th, dirfd, p, dflags, mode);
++  return fs15::report(r, fs15::Open, r.err ? -1 : static_cast<int>(r.v0), -1,
++                      dflags & d::O_ACCMODE_, (dflags & d::O_CREAT_) != 0);
+ }
+ 
+ // Checks access against the guest's virtualized owner and mode (set_guest_mode widens host
+@@ -1354,7 +1398,7 @@
+     fsevents::fd_duplicated(from, to);
+     dev_synth_duplicated(from, to);
+   }
+-  return host(to);
++  return fs15::report(host(to), fs15::Dup, from, -1, -1, to);
+ }
+ 
+ // All three read-modify-write paths (F_SETFL, F_SETNOSIGPIPE and FIONBIO)
+@@ -1467,7 +1511,7 @@
+   WatchedFd& operator=(const WatchedFd&) = delete;
+ };
+ 
+-Sys do_fcntl(const uint64_t* a) {
++Sys do_fcntl(const uint64_t* a, LockMeta* meta) {
+   int fd = static_cast<int>(a[0]);
+   int cmd = static_cast<int>(a[1]);
+   uint64_t arg = a[2];
+@@ -1639,7 +1683,7 @@
+     case 7: case 8: case 9:      // F_GETLK, F_SETLK, F_SETLKW
+     case 10: case 93:            // F_SETLKWTIMEOUT, F_OFD_SETLKWTIMEOUT
+     case 90: case 91: case 92:    // F_OFD_SETLK, F_OFD_SETLKW, F_OFD_GETLK
+-      return do_fcntl_lock(fd, cmd, arg);
++      return do_fcntl_lock(fd, cmd, arg, meta);
+     case 95:   // F_SETCONFINED: the fd stays in this process (no effect here)
+       return Sys::ok();
+     case 96:   // F_GETCONFINED
+@@ -3367,7 +3411,7 @@
+       int lo = fd >= 0 ? net_lo_closing(fd) : -1;
+       Sys r = host(close_guest_slot(fd));
+       net_lo_closed(lo);
+-      return r;
++      return fs15::report(r, fs15::Close, fd);
+     }
+     case B_lseek: {
+       // Darwin unistd.h assigns SEEK_HOLE and SEEK_DATA in the opposite order to Linux.
+@@ -3700,7 +3744,13 @@
+       return Sys::ok(out_n);
+     }
+     case B_getdirentries64: return do_getdirentries64(a);
+-    case B_fcntl: case B_fcntl_nocancel: return do_fcntl(a);
++    case B_fcntl: case B_fcntl_nocancel: {
++      if (!fs15::enabled()) return do_fcntl(a, nullptr);
++      LockMeta meta;
++      Sys r = do_fcntl(a, &meta);
++      return fs15::report(r, meta.called ? fs15::Lock : fs15::Fcntl, static_cast<int>(a[0]),
++                          static_cast<int>(a[1]), meta.type, -1, meta.host_error);
++    }
+     case B_ioctl: {
+       // isatty(): TIOCGETA. Answer "not a tty" except for real terminals.
+       const uint32_t req = static_cast<uint32_t>(a[1]);
+@@ -4527,7 +4577,7 @@
+       if (cond) {
+         uint64_t kr = ipc::semaphore_wait(cond, ns);
+         if (kr == 0) return Sys::ok();
+-        if (kr == 49) return Sys::fail(d::ETIMEDOUT_);
++        if (kr == 49) return fs15::report(Sys::fail(d::ETIMEDOUT_), fs15::Wait, -1);
+         // KERN_ABORTED: a signal ended the wait, which XNU reports as EINTR; a
+         // destroyed semaphore is EINVAL.
+         return Sys::fail(kr == 14 ? d::EINTR_ : d::EINVAL_);
+diff --git a/kernel/bsd_lock.h b/kernel/bsd_lock.h
+--- a/kernel/bsd_lock.h
++++ b/kernel/bsd_lock.h
+@@ -8,9 +8,16 @@
+ 
+ namespace idroid::trap {
+ 
++// Optional v15 trace of the existing ABI conversion, never a second copy-in.
++struct LockMeta {
++  bool called = false;
++  int type = -1;
++  int host_error = -1;
++};
++
+ // The fcntl commands that lock: F_GETLK, F_SETLK, F_SETLKW, F_SETLKWTIMEOUT and their
+ // F_OFD_* variants. arg is the guest address of Darwin's struct flock (struct
+ // flocktimeout for the timed ones).
+-Sys do_fcntl_lock(int fd, int cmd, uint64_t arg);
++Sys do_fcntl_lock(int fd, int cmd, uint64_t arg, LockMeta* meta = nullptr);
+ 
+ }  // namespace idroid::trap
+diff --git a/kernel/bsd_lock.cpp b/kernel/bsd_lock.cpp
+--- a/kernel/bsd_lock.cpp
++++ b/kernel/bsd_lock.cpp
+@@ -20,10 +20,12 @@
+ 
+ namespace d = idroid::darwin;
+ 
+-Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
++Sys do_fcntl_lock(int fd, int cmd, uint64_t arg, LockMeta* meta) {
++  if (meta) meta->called = true;
+   // Darwin's struct flock: start, len, pid, type (1 read, 2 unlock, 3 write), whence.
+   struct DFlock { int64_t start, len; int32_t pid; int16_t type, whence; } df;
+   if (!copy_in(&df, arg, sizeof df)) return Sys::fail(d::EFAULT_);
++  if (meta) meta->type = df.type >= 1 && df.type <= 3 ? df.type : 0;
+   struct flock64 lf {};
+   // An unknown type must never become an unlock. XNU also accepts
+   // F_UNLCK in a query, where only a conflicting writer is reported.
+@@ -41,6 +43,11 @@
+   lf.l_pid = 0;
+   int lcmd = cmd == 7 ? F_GETLK64 : cmd == 8 ? F_SETLK64 : cmd == 9 ? F_SETLKW64
+            : cmd == 90 ? F_OFD_SETLK : cmd == 91 ? F_OFD_SETLKW : F_OFD_GETLK;
++  auto lock_call = [&]() {
++    int rc = fcntl(fd, lcmd, &lf);
++    if (meta) meta->host_error = rc < 0 ? errno : 0;
++    return rc;
++  };
+   if (cmd == 10 || cmd == 93) {
+     // struct flocktimeout: the flock, then a timespec. Linux has no timed lock wait:
+     // cap each sleep at 5 ms and count actual elapsed time since the first conflict.
+@@ -52,7 +59,7 @@
+     int64_t start_ns = -1;
+     lcmd = cmd == 10 ? F_SETLK64 : F_OFD_SETLK;
+     for (;;) {
+-      if (fcntl(fd, lcmd, &lf) == 0) return Sys::ok();
++      if (lock_call() == 0) return Sys::ok();
+       if (errno != EAGAIN && errno != EACCES) return Sys::fail(d::err(errno));
+       timespec now;
+       clock_gettime(CLOCK_MONOTONIC, &now);
+@@ -72,7 +79,7 @@
+   }
+   {
+     threads::BlockingGuard bg(lcmd == F_SETLKW64 || lcmd == F_OFD_SETLKW);
+-    if (fcntl(fd, lcmd, &lf) != 0) return Sys::fail(d::err(errno));
++    if (lock_call() != 0) return Sys::fail(d::err(errno));
+   }
+   if (cmd == 7 || cmd == 92) {
+     df.type = lf.l_type == F_RDLCK ? 1 : lf.l_type == F_WRLCK ? 3 : 2;

@@ -1,0 +1,306 @@
+diff --git a/kernel/ipc.cpp b/kernel/ipc.cpp
+index af9c0b1..3d47adc 100644
+--- a/kernel/ipc.cpp
++++ b/kernel/ipc.cpp
+@@ -26,6 +26,7 @@
+ #include "shm.h"
+ #include "threads.h"
+ #include "vm.h"
++#include "wsm_ready_trace.h"
+ 
+ namespace idroid { extern char g_exe_path[1024]; }
+ 
+@@ -1904,7 +1905,7 @@ void activate_io_interest(uint64_t key) {
+ 
+ // Phase 1 of copyout (under g->lock): transfer carried port rights into this task's space
+ // and snapshot port metadata. Repurposes d.port / d.ports[k] to hold receiver names.
+-CopyoutMeta prepare_copyout_msg(Msg* m, uint32_t dest_id, uint64_t options) {
++CopyoutMeta prepare_copyout_msg(Msg* m, uint32_t dest_id, uint64_t options, uint32_t rseq) {
+   CopyoutMeta meta{};
+   if (m->has_io_notifier) {
+     // Queued messages must not keep a released registration alive. IOKit checks
+@@ -1944,6 +1945,12 @@ CopyoutMeta prepare_copyout_msg(Msg* m, uint32_t dest_id, uint64_t options) {
+   meta.seqno = dp.seqno++;
+   meta.context = dp.context;
+   if (m->complex) {
++    // The destination identifies the enclosing message, not the endpoint it
++    // transfers. An inserted name is provisional until finish_copyout succeeds.
++    auto trace_recv = [&](uint32_t id, uint32_t gen, uint32_t name) {
++      WSM_READY("desc", "rseq=%u via=%u vgen=%u from=%d id=%u gen=%u name=%u",
++                rseq, dest_id, dp.gen, m->sender_pid, id, gen, name);
++    };
+     for (uint32_t i = 0; i < m->ndesc; ++i) {
+       Desc& d = m->descs[i];
+       if (d.type == 0 || d.type == 4) {
+@@ -1951,11 +1958,14 @@ CopyoutMeta prepare_copyout_msg(Msg* m, uint32_t dest_id, uint64_t options) {
+         const uint32_t gen = d.port_gen;
+         if (m->starts_io_interest && port_alive(id, gen)) meta.io_interest = port_key(id);
+         d.port = insert(id, gen, d.right);
++        if (d.right == R_RECEIVE) trace_recv(id, gen, d.port);
+         note_inserted_right(meta, id, d.right, d.port);
+       } else if (d.type == 2) {
+         for (uint32_t k = 0; k < d.count; ++k) {
+           const uint32_t id = d.ports[k];
+           d.ports[k] = insert(id, d.port_gens ? d.port_gens[k] : 0, d.rights[k]);
++          if (d.rights[k] == R_RECEIVE)
++            trace_recv(id, d.port_gens ? d.port_gens[k] : 0, d.ports[k]);
+           note_inserted_right(meta, id, d.rights[k], d.ports[k]);
+         }
+       }
+@@ -2222,7 +2232,8 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
+         --p.count;
+         if (!p.head) port_clear_ready(p);
+         if (p.count < p.qlimit) on_queue_space(id);
+-        meta = prepare_copyout_msg(m, id, options);
++        WSM_READY("pop", "rseq=%u id=%u gen=%u from=%d q=%u", rseq, id, p.gen, m->sender_pid, p.count);
++        meta = prepare_copyout_msg(m, id, options, rseq);
+         meta.size = msg_bytes;
+         *out_size = meta.size;
+         got = m;
+@@ -2245,6 +2256,7 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
+     if (got) {
+       const uint32_t gmid = got->id;
+       uint64_t cerr = finish_copyout_msg(got, meta, buf, options, aux);
++      WSM_READY("out", "rseq=%u err=%llu", rseq, static_cast<unsigned long long>(cerr));
+       ILOG(kIpc, "ipc-copyout seq %u tid %d msg %u size %u seqno %u err %#llx", rseq, gettid(), gmid, meta.size,
+            meta.seqno, cerr ? static_cast<unsigned long long>(cerr) : 0ull);
+       if (cerr) return cerr;
+@@ -4678,6 +4690,8 @@ uint64_t set_ready_hook(uint32_t name, ReadyHook hook, uint64_t cookie) {
+     p.hook_cookie = cookie;
+     p.hook_posted = false;
+     ready = p.kind == Kind::kSet ? (p.ready_head != nullptr) : (p.head != nullptr);
++    WSM_READY("hook", "id=%u gen=%u name=%u cookie=%llu set=%d q=%u ready=%d", e->port,
++              p.gen, name, static_cast<unsigned long long>(cookie), e->pset, p.count, ready);
+   }
+   start_watch();
+   if (ready) hook(cookie);
+@@ -4689,7 +4703,11 @@ void clear_ready_hook(uint32_t name, uint64_t cookie) {
+   Entry* e = entry(name);
+   if (e && port_alive(e->port, e->port_gen)) {
+     Port& p = g->ports[e->port];
+-    if (p.hook_task == g_task && p.hook_cookie == cookie) p.hook_task = -1;
++    if (p.hook_task == g_task && p.hook_cookie == cookie) {
++      WSM_READY("clear", "id=%u gen=%u name=%u cookie=%llu", e->port, p.gen, name,
++                static_cast<unsigned long long>(cookie));
++      p.hook_task = -1;
++    }
+   }
+ }
+ 
+diff --git a/kernel/kevent.cpp b/kernel/kevent.cpp
+index 02db3cd..ade2557 100644
+--- a/kernel/kevent.cpp
++++ b/kernel/kevent.cpp
+@@ -37,6 +37,7 @@
+ #include "signals.h"
+ #include "threads.h"
+ #include "vm.h"
++#include "wsm_ready_trace.h"
+ 
+ namespace idroid::kevent {
+ namespace {
+@@ -450,6 +451,20 @@ inline void sync_active(int i) {
+   else active_list_remove(i);
+ }
+ 
++// g_lock held. A synchronous ready callback from set_ready_hook can precede
++// watch_key assignment. Keep the cookie even then; never look up IPC under g_lock.
++enum class MachStage : int { Ready = 1, Bind = 2, Activate = 3, Collect = 4 };
++void trace_mach(MachStage stage, const Knote& k) {
++  if (k.kev.filter != EVFILT_MACHPORT || !log_on(Log::kIpc)) return;
++  const Kq& q = g_kqs[k.kq];
++  WSM_READY("knote", "stage=%d name=%u cookie=%llu id=%u gen=%u kq=%d wl=%llu enabled=%d "
++            "busy=%d active=%d listed=%d serving=%d thread=%u requested=%d owner=%u",
++            static_cast<int>(stage), static_cast<uint32_t>(k.kev.ident),
++            static_cast<unsigned long long>(k.hook_cookie), static_cast<uint32_t>(k.watch_key),
++            static_cast<uint32_t>(k.watch_key >> 32), k.kq, static_cast<unsigned long long>(q.wl_id),
++            k.enabled, k.busy, k.active, k.in_active, q.servicing, q.servicer, q.requested, q.owner);
++}
++
+ // Called with g_lock held when a knote's condition becomes true.
+ void activate(int i) {
+   Knote& k = g_knotes[i];
+@@ -459,6 +474,7 @@ void activate(int i) {
+   if (!k.enabled) return;
+   active_list_add(i);
+   Kq& q = g_kqs[k.kq];
++  trace_mach(MachStage::Activate, k);
+   if (q.wl_id) {
+     arm_wl_watchdog();
+     if (!q.servicing && !q.requested && !q.owner) {
+@@ -493,6 +509,7 @@ void port_ready_locked(uint64_t cookie) {
+   if (i < 0 || i >= kMaxKnotes) return;
+   Knote& k = g_knotes[i];
+   if (!k.used || k.dying || k.hook_cookie != cookie) return;
++  trace_mach(MachStage::Ready, k);
+   if (log_on(Log::kTrap)) {
+     Kq& q = g_kqs[k.kq];
+     logf("  port ready: knote %d used %d ident %#llx filter %d enabled %d flags %#x kq %d wl %#llx servicing %d (port %#x) requested %d owner %#x",
+@@ -1327,9 +1344,11 @@ int apply(int kq, const Kev& c) {
+         if (!key) {
+           // The name may have lost its receive right while g_lock was released.
+           // No hook was installed. Leave no registration for EV_ENABLE to find.
++          WSM_READY("rejected", "name=%u cookie=%llu", port, static_cast<unsigned long long>(cookie));
+           detach_knote(i);
+           return d::ENOENT_;
+         }
++        trace_mach(MachStage::Bind, k);
+         if (g_knotes[i].used && g_knotes[i].enabled && g_knotes[i].active) activate(i);
+         break;
+       }
+@@ -1745,7 +1764,7 @@ void try_reclaim_closed_kq(int kq) {
+ }
+ 
+ int collect(int kq, Kev* out, int max, uint64_t* data_top, uint64_t data_bottom, bool stack_data,
+-            int manager = -1, bool skip_wl = false) {
++            int manager = -1, bool skip_wl = false, uint64_t* trace_cookies = nullptr) {
+   if (max <= 0) return 0;
+   int cands[128];
+   int nc = 0;
+@@ -1784,6 +1803,10 @@ int collect(int kq, Kev* out, int max, uint64_t* data_top, uint64_t data_bottom,
+       // Busy while produced: produce may drop g_lock (to receive a message), and the knote
+       // must not be delivered twice or deleted under it.
+       k.busy = true;
++      // Snapshot before produce(), which can drop a one-shot knote. A failed
++      // candidate consumes no slot; the next candidate overwrites this ticket.
++      if (trace_cookies) trace_cookies[n] = k.hook_cookie;
++      trace_mach(MachStage::Collect, k);
+       bool got = produce(i, &out[n], data_top, data_bottom, stack_data);
+       g_knotes[i].busy = false;
+       if (got) { g_knotes[i].delivered++; record('E', kq, out[n]); ++n; }
+@@ -2188,6 +2211,8 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
+   // Check the current servicer now, not the one observed before the changes.
+   if (q.servicing && q.servicer != thread) {
+     // Only the failed changes go back; the servicer picks up what the changes enabled.
++    WSM_READY("busy", "wl=%llu thread=%u other=%u", static_cast<unsigned long long>(id),
++              q.servicer, thread);
+     if ((nerr && !trap::copy_out(list, evs, static_cast<size_t>(nerr) * 72)) ||
+         !trap::copy_out(list - 8, &id, 8)) {
+       *data_left = data_size;
+@@ -2203,7 +2228,10 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
+   // Owned by another thread: its thread request waits for the owner (XNU binds no
+   // servicer then); other events still go to this thread.
+   const bool skip_wl = q.owner && q.owner != thread;
+-  int n = nerr + collect(kq, evs + nerr, 16 - nerr, &top, data_buf, true, -1, skip_wl);
++  const bool trace_workloop = log_on(Log::kIpc) && std::strcmp(ipc::ipc_proc_name(), "trustd") == 0;
++  uint64_t trace_cookies[16];
++  int n = nerr + collect(kq, evs + nerr, 16 - nerr, &top, data_buf, true, -1, skip_wl,
++                         trace_workloop ? trace_cookies + nerr : nullptr);
+   q.servicing = n > 0;
+   q.servicer = n > 0 ? thread : 0;
+   if (q.servicing) arm_wl_watchdog();
+@@ -2214,6 +2242,7 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
+   }
+   if ((n && !trap::copy_out(list, evs, static_cast<size_t>(n) * 72)) ||
+       !trap::copy_out(list - 8, &id, 8)) {
++    WSM_READY("fault", "wl=%llu thread=%u", static_cast<unsigned long long>(id), thread);
+     q.servicing = false;
+     q.servicer = 0;
+     if (q.active_head && !q.requested && !q.owner && !wl_lock_owner(kq)) {
+@@ -2225,6 +2254,16 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
+   }
+   *data_left = top - data_buf;
+   if (n) ILOG(kTrap, "  wl %#llx served by port %#x", (unsigned long long)id, thread);
++  WSM_READY("service", "wl=%llu thread=%u events=%d returning=%d",
++            static_cast<unsigned long long>(id), thread, n, returning);
++  if (trace_workloop) {
++    for (int i = nerr; i < n; ++i) {
++      if (evs[i].filter != EVFILT_MACHPORT) continue;
++      WSM_READY("deliver", "wl=%llu thread=%u name=%u cookie=%llu err=%u", static_cast<unsigned long long>(id),
++                thread, static_cast<uint32_t>(evs[i].ident), static_cast<unsigned long long>(trace_cookies[i]),
++                evs[i].fflags);
++    }
++  }
+   {
+     Kev b{};
+     b.ident = id;
+@@ -2245,7 +2284,11 @@ void workloop_rebind_thread(uint64_t id, uint32_t old_thread, uint32_t new_threa
+   int kq = find_workloop(id, false);
+   if (kq < 0) return;
+   Kq& q = g_kqs[kq];
+-  if (q.servicing && q.servicer == old_thread) q.servicer = new_thread;
++  if (q.servicing && q.servicer == old_thread) {
++    WSM_READY("rebind", "wl=%llu thread=%u old=%u", static_cast<unsigned long long>(id),
++              new_thread, old_thread);
++    q.servicer = new_thread;
++  }
+   if (q.owner == old_thread) q.owner = new_thread;
+ }
+ 
+diff --git a/kernel/threads.cpp b/kernel/threads.cpp
+index 4209d50..c672e68 100644
+--- a/kernel/threads.cpp
++++ b/kernel/threads.cpp
+@@ -28,6 +28,7 @@
+ #include "lock.h"
+ #include "kevent.h"
+ #include "shm.h"
++#include "wsm_ready_trace.h"
+ 
+ 
+ namespace idroid::threads {
+@@ -182,6 +183,7 @@ void* host_thread_main(void* arg) {
+   __atomic_store_n(&th->thread_port_key, s.port_key, __ATOMIC_RELEASE);
+   __atomic_store_n(&th->thread_port, s.port, __ATOMIC_RELEASE);
+   ILOG(kTrap, "  thread port %#x is host tid %d", s.port, th->host_tid);
++  WSM_READY("thread", "thread=%u", s.port);
+   if (s.worker) {
+     t_worker = s.worker;
+     // A new workqueue thread: build its upcall here, where waiting is allowed.
+@@ -525,6 +527,7 @@ void sync_worker_port(ThreadHost* th, Worker* w) {
+     __atomic_store_n(&th->thread_port, cur, __ATOMIC_RELEASE);
+   }
+   if (old_port != cur) {
++    WSM_READY("rename", "thread=%u old=%u", cur, old_port);
+     if (w->serving_wl && w->serving_wl != ~0ull)
+       kevent::workloop_rebind_thread(w->serving_wl, old_port, cur);
+     w->port = cur;
+diff --git a/kernel/wsm_ready_trace.h b/kernel/wsm_ready_trace.h
+new file mode 100644
+index 0000000..32cc623
+--- /dev/null
++++ b/kernel/wsm_ready_trace.h
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include <atomic>
++#include <cerrno>
++#include <cstring>
++#include <unistd.h>
++
++#include "ipc.h"
++#include "log.h"
++#include "proc.h"
++
++namespace idroid::ipc {
++
++// Process-local (not in the shared arena). Nothing here takes the other subsystem's
++// lock; current_task() and self_pid() are direct reads. Tickets order reservations,
++// not writes on different threads. One explicit marker if the capture is cut short.
++inline uint32_t wsm_ready_ticket() {
++  if (!log_on(Log::kIpc) || std::strcmp(ipc_proc_name(), "trustd") != 0) return 0;
++  constexpr uint32_t limit = 8192;
++  static std::atomic<uint32_t> issued{0};
++  if (issued.load(std::memory_order_relaxed) > limit) return 0;
++  const uint32_t n = issued.fetch_add(1, std::memory_order_relaxed) + 1;
++  if (n == limit + 1) {
++    const int saved = errno;
++    logf("v15-ipc limit n=%u pid=%d task=%d tid=%d", n, proc::self_pid(), current_task(), gettid());
++    errno = saved;
++  }
++  return n <= limit ? n : 0;
++}
++}  // namespace idroid::ipc
++
++// Format strings are literals. Only numeric fields from existing bookkeeping.
++#define WSM_READY(event, fmt, ...)                                                          \
++  do {                                                                                     \
++    if (const uint32_t wsm_ticket = ::idroid::ipc::wsm_ready_ticket()) {                     \
++      const int wsm_saved_errno = errno;                                                    \
++      ::idroid::logf("v15-ipc " event " n=%u pid=%d task=%d tid=%d " fmt, wsm_ticket,       \
++                     ::idroid::proc::self_pid(), ::idroid::ipc::current_task(), gettid(),   \
++                     __VA_ARGS__);                                                         \
++      errno = wsm_saved_errno;                                                             \
++    }                                                                                      \
++  } while (0)

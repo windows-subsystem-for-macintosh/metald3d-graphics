@@ -1,0 +1,9 @@
+/mnt/d/WSM/gpu-ops/g3/v15/launch.py 4a07bba3bf3209f1681e1038f1436069f580b32730f213a9f86174ccacf48065 bundle: normalize IPC patch for LF source
+BASELINE ('python3', 'launch.py', 'check') 1 stdout b'' stderr b"warning: kernel/ipc.cpp has type 100755, expected 100644\nerror: patch failed: kernel/ipc.cpp:26\nerror: kernel/ipc.cpp: patch does not apply\nwarning: kernel/kevent.cpp has type 100755, expected 100644\nwarning: kernel/threads.cpp has type 100755, expected 100644\nWSM15: Command '['git', 'apply', '--whitespace=error-all', '/mnt/d/WSM/gpu-ops/g3/v15/ipc/v15-ipc.patch']' returned non-zero exit status 1.\n"
+MODIFIED ('python3', 'launch_wsl.py', 'check') 0 stdout b'Offline patch and package checks passed. 1065719 bytes SHA256 bd4fce91c459bb1dfcef3630b19f957ee014a358dbe4c4e015d9da4b43d59874\n' stderr b'warning: kernel/ipc.cpp has type 100755, expected 100644\nwarning: kernel/kevent.cpp has type 100755, expected 100644\nwarning: kernel/threads.cpp has type 100755, expected 100644\n'
+restore ('txn-lf/ROLLBACK.sh', 'txn-lf/../launch_restore.py') 0 stdout b'' stderr b''
+restored 4a07bba3bf3209f1681e1038f1436069f580b32730f213a9f86174ccacf48065
+ROLLBACK ('python3', 'txn-lf/../launch_restore.py', 'check') 1 stdout b'' stderr b"warning: kernel/ipc.cpp has type 100755, expected 100644\nerror: patch failed: kernel/ipc.cpp:26\nerror: kernel/ipc.cpp: patch does not apply\nwarning: kernel/kevent.cpp has type 100755, expected 100644\nwarning: kernel/threads.cpp has type 100755, expected 100644\nWSM15: Command '['git', 'apply', '--whitespace=error-all', '/mnt/d/WSM/gpu-ops/g3/v15/ipc/v15-ipc.patch']' returned non-zero exit status 1.\n"
+/mnt/d/WSM/gpu-ops/g3/v15/launch_wsl.py 3decb20056c305ca3bb7dab28c571c1d36d612dd796d7f4346a58a8e2462c0b2
+/mnt/d/WSM/gpu-ops/g3/v15/txn-lf/launch.diff 0424f7a1bc364aff0145fd54ff2c3984d45181e8ae2f3d5c82db19b1ca95644f
+/mnt/d/WSM/gpu-ops/g3/v15/txn-lf/ROLLBACK.sh 204643a3ed7ed69b0d94fcc59311eefa9b3d1c8be196692bd197106c8ddceffa

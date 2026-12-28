@@ -1,0 +1,14 @@
+session=1 console=1
+path=0 internal=1 tech=2147483648 size=1600x2560 refresh=60000/1000 hz=60 x=0 y=0
+internal_mode_max_hz=120
+path=1 internal=0 tech=10 size=3840x2160 refresh=59995/1000 hz=60 x=1600 y=0
+active
+path=0 internal=1 tech=2147483648 size=1600x2560 refresh=60000/1000 hz=60 x=0 y=0
+internal_mode_max_hz=120
+path=1 internal=0 tech=10 size=3840x2160 refresh=59995/1000 hz=60 x=1600 y=0
+GPU=Qualcomm(R) Adreno(TM) 8cx Gen 3 flip=discard buffers=2 queue=direct WSM=BGRA8 port=8081
+statistics_HRESULT=887a000b
+visible=1 foreground=0 internal=1 seq=230 id=1
+screen=finder mae=0 over8=0 seq=230 id=1
+retired=1 occluded=0 stats_errors=1 bad_heartbeats=1 acked=0 input_failures=0
+ERROR: input target lost

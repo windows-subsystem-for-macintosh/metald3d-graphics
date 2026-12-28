@@ -1,0 +1,6 @@
+#version 450
+layout(set = 0, binding = 0) buffer Data { uint words[]; } data;
+layout(local_size_x = 1) in;
+void main() {
+    data.words[2] = data.words[0] + data.words[1];
+}

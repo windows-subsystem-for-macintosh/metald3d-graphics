@@ -1,0 +1,4 @@
+verified rebuild-71d6eae/pkg-release programs 126 qualified pairs 11
+3fd1e82a1470819f839c9190f7511e85d4d1c5f843acfaad26c3c53f78f9c1b6  rebuild-71d6eae/pkg-release/manifest.json
+3fd1e82a1470819f839c9190f7511e85d4d1c5f843acfaad26c3c53f78f9c1b6  /mnt/d/WSM/MetalD3D/build/wsm/pkg-b/manifest.json
+PASS 255 components and manifest identical; release preserved
