@@ -1,6 +1,0 @@
-Archive SHA256SUMS.txt: PASS
-adapter=NVIDIA GeForce GTX 1060 5GB hardware=1 output=borderless flip-discard format=BGRA8 size=1280x800 mode=pattern
-PASS Present=4 occluded=0 readbacks=4 matched_bytes=16384000
-PASS: preserved 17280 units, direction, axis and chord boundaries; zero drops
-x64 rebuilt A97609F689203E357F1D3A376E389239231DC650CABBE80684E08854DDA38DBB identical: True
-arm64 rebuilt 5D0E60E3194B247C1B97D02AD0CC7A59EDE5857EC14894F54F5E828071E61005 identical: True

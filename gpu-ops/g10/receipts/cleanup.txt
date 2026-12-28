@@ -1,4 +1,0 @@
-result=0
-pending=0
-internal_hz=60
-clients=0

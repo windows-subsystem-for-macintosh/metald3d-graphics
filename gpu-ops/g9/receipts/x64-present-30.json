@@ -1,6 +1,0 @@
-{
-  "result": "adapter=NVIDIA GeForce GTX 1060 5GB hardware=1 output=borderless flip-discard format=BGRA8 size=1280x800 mode=JPEG-patches\nreceived=31 drawn=30 superseded=0 patches=0 bytes=8444229 last=222 input_ok=0 input_errors=0\nPASS Present=30 occluded=0 readbacks=30 matched_bytes=122880000",
-  "file": "D361324FC128B22A7D819275398DF3597C359BEDCAD43AFAE1AF5604BEFB717D",
-  "exit": 0,
-  "args": "--frames 30 --jpeg --seconds 28"
-}
