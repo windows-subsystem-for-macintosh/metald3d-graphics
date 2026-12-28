@@ -1,13 +1,13 @@
 # WSM G3 v15 实机采集
 
-本轮用开发机 WSL 已配置的 SSH 访问 MateBook E Go。不依赖任何 Codex CLI。保留原固件、原始卷、现有标签、权限和信任策略。正式登录窗仍须看实机回传画面。
+本轮用启动机 WSL 已配置的 SSH 访问 MateBook E Go。不依赖任何 Codex CLI。保留原固件、原始卷、现有标签、权限和信任策略。正式登录窗仍须看实机回传画面。
 
 ## 实机入口
 
-在开发机 Windows PowerShell 执行。完整启动时请保持终端开启，观测期间不要输入登录信息。
+在启动机 Windows PowerShell 执行。完整启动时请保持终端开启，观测期间不要输入登录信息。
 
 ```powershell
-wsl.exe -d Ubuntu-24.04 -- python3 /mnt/d/WSM/gpu-ops/g3/v15/launch.py run
+wsl.exe -d Ubuntu-24.04 -- python3 gpu-ops/g3/v15/launch.py run
 ```
 
 | 子命令 | 行为 |

@@ -1,10 +1,10 @@
 # WSM Window G10 · MateBook 本机 ARM64 接收端
 
-**在已配置的开发机 D:\WSM** 运行 WSM-MateBook-120.cmd。它用原有隔离环境启动 120 Hz 目标节拍的 WSM，保留开发机控制台（上限 30 分钟），不会修改 Windows 显示设置。在本机运行页面测试可加 --demo。
+**在仓库根目录运行 WSM-MateBook-120.cmd**。它用原有隔离环境启动 120 Hz 目标节拍的 WSM，保留启动终端控制台（上限 30 分钟），不会修改 Windows 显示设置。在本机运行页面测试可加 --demo。
 
-**在 MateBook 的交互式 Windows 桌面** 完整解压本包，双击 Open-MateBook.cmd 以窗口方式显示，或 Open-MateBook-Fullscreen.cmd 无边框全屏。支持按 F11、Alt+Enter 切换，Alt+拖动移窗，Alt+F4 关闭。Ctrl 映射为 macOS 的 Command。退出独立客户端不会关闭 WSM；请在开发机启动终端按 Ctrl+C 等待校验结束。
+**在 MateBook 的交互式 Windows 桌面** 完整解压本包，双击 Open-MateBook.cmd 以窗口方式显示，或 Open-MateBook-Fullscreen.cmd 无边框全屏。支持按 F11、Alt+Enter 切换，Alt+拖动移窗，Alt+F4 关闭。Ctrl 映射为 macOS 的 Command。退出独立客户端不会关闭 WSM；请在启动终端按 Ctrl+C 等待校验结束。
 
-本机 ARM64 客户端使用 127.0.0.1:8081 和 Adreno D3D12；默认直接读取 1280×800 BGRA8 桌面帧。若使用 JPEG 旧面板，请运行 arm64\WSMWindow.exe --matebook --jpeg。Open-Developer.cmd 是 x64 开发机的 127.0.0.1:18081 转发客户端。客户端不含操作系统、客体盘、驱动、账号信息或远程连接配置。Check-MateBook.cmd 只做隐藏窗口的合成图像回读自测，不能替代实际应用帧率测试；不能在 Session 0 下判断可见交换链是否正常。
+本机 ARM64 客户端使用 127.0.0.1:8081 和 Adreno D3D12；默认直接读取 1280×800 BGRA8 桌面帧。若使用 JPEG 旧面板，请运行 arm64\WSMWindow.exe --matebook --jpeg。Open-Developer.cmd 是远程机器的 127.0.0.1:18081 转发客户端。客户端不含操作系统、客体盘、驱动、账号信息或远程连接配置。Check-MateBook.cmd 只做隐藏窗口的合成图像回读自测，不能替代实际应用帧率测试；不能在 Session 0 下判断可见交换链是否正常。
 
 **刷新率与帧率不是同一指标**。需要 120 Hz 内屏时，请在 MateBook 的 Windows 显示设置中手动选择内屏支持的刷新率，测完按需切回。为减少干扰，正式包不自动切刷新率，不注入测试输入，不注册任务，不抓屏。不要同时运行多个观看客户端做性能测量。原始模式是完整内存帧加 GPU 上传，不是跨 WSL 零拷贝。
 

@@ -112,7 +112,7 @@ build/wsl/metald3d-replay build/shaders Adreno
 .\build\arm64\metald3d-replay.exe build\shaders Adreno
 ~~~
 
-此处用 x64 开发机上的 clang-cl 19.1.5、MSVC 14.44.35207 头文件、ARM64 静态库和 SDK 10.0.26100.0 交叉编译。可通过 -VCTools、-Arm64Lib、-LLVM、-SDK、-Version 指定相应位置或版本。目标是 PE32+ ARM64 (0xAA64)，不依赖 x64 仿真或 Vulkan。不要把 GPU 时间戳作为 CPU 端架构性能对比。
+此处用 clang-cl 19.1.5、MSVC 14.44.35207 头文件、ARM64 静态库和 SDK 10.0.26100.0 交叉编译（工具链版本为验证时记录）。可通过 -VCTools、-Arm64Lib、-LLVM、-SDK、-Version 指定相应位置或版本。目标是 PE32+ ARM64 (0xAA64)，不依赖 x64 仿真或 Vulkan。不要把 GPU 时间戳作为 CPU 端架构性能对比。
 
 Windows x64 也可从 x64 VS Developer Command Prompt 运行 tools\build-windows.cmd，再执行 build\metald3d-replay.exe build\shaders Adreno。
 
