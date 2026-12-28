@@ -21,7 +21,9 @@ Live path: [WSM interface and limits](docs/WSM.md) · [queue implementation](run
 
 **Part of WSM.** Sibling repositories: [x86-core](https://github.com/windows-subsystem-for-macintosh/x86-core) (x86-64 core) · [arm-core](https://github.com/windows-subsystem-for-macintosh/arm-core) (ARM64 core).
 
-## 中文**Metal → Direct3D 12**，面向 WSM 的实验图形后端。不是将 D3DMetal 反编译或逆序调用。
+## 中文
+
+**Metal → Direct3D 12**，面向 WSM 的实验图形后端。不是将 D3DMetal 反编译或逆序调用。
 
 ## WSM 实时绘制
 
