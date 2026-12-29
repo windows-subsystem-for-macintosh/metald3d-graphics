@@ -49,3 +49,7 @@ regression.txt
 .DS_Store
 Thumbs.db
 
+
+# Reims native build, Cargo output and guest probe data
+/reims/log/
+/reims/target/

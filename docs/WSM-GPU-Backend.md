@@ -1,4 +1,6 @@
-# WSM GPU 后端实施方案
+# 历史方案：WSM GPU 后端
+
+> 本方案已冻结。后续开发仅按 [Reims 原生 D3D12 路线](WSM.md) 进行。
 
 2026-12-24　·　MateBook E Go GK-W7X　·　Windows ARM64 / WSL2 / iDroid
 

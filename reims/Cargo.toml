@@ -1,0 +1,22 @@
+# Minimal Reims workspace for the headless D3D12 blit host.
+[workspace]
+resolver = "3"
+members = ["build/crates/reims-vgpu-graphics", "crates/reims-vgpu-d3d12"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.1"
+publish = false
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+parking_lot = "0.12.5"
+zerocopy = { version = "0.8.27", features = ["derive"] }
+log = { version = "0.4.34", features = ["kv"] }
+libc = "0.2.180"
+windows-sys = { version = "0.61.2", default-features = false }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"

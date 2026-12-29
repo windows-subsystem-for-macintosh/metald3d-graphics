@@ -1,6 +1,6 @@
 # Standalone replay limitations
 
-This file describes the original fixture backend only. See [the production boundary](WSM.md) for live rendering.
+This file describes the original fixture backend only. See [the native Reims roadmap](WSM.md) for live rendering.
 
 ## Current ABI
 

@@ -1,6 +1,7 @@
 @echo off
 setlocal
-pushd "%~dp0" || exit /b 1
+echo [Legacy] Archived WSM bridge; not the native Reims backend.
+pushd "%~dp0.." || exit /b 1
 echo WSM Fast - MetalD3D / Qualcomm Adreno / render and display
 if /I "%~1"=="--stats" goto dispatch
 if /I "%~1"=="--check" goto dispatch

@@ -1,41 +1,55 @@
 # MetalD3D
 
-The Metal → Direct3D 12 graphics backend of [WSM (Windows Subsystem for Macintosh)](https://github.com/windows-subsystem-for-macintosh).
+The Metal → Direct3D 12 backend for [WSM](https://github.com/windows-subsystem-for-macintosh).
 
-[English](#english) · [中文](#中文)
-
----
+[English](#english) · [中文](#中文) · [Build and test / 构建与验证](reims/README.md)
 
 ## English
 
-**MetalD3D** is the experimental **Metal → Direct3D 12** translation backend of WSM. It is not a decompiled or re-implemented D3DMetal.
+**Native Reims → D3D12 is the only development path for live Metal commands.**
+The guest Metal driver sends wire-v3 commands to the Reims host. The host submits
+them to a hardware adapter through DXCore and D3D12. The native target neither
+requires Vulkan/Mesa nor falls back to the previous bridge.
 
-- Live WSM draws that qualify are routed to the device's D3D12 graphics queue (reference GPU: Qualcomm Adreno, e.g. 8cx Gen 3); draws that do not qualify fall back to Lavapipe software rasterization.
-- Shaders are compiled on device with DXC and enabled only after matching software results. The default combination is **balanced + adaptive**.
-- The repository also ships a standalone offline translator and a small D3D12 command replayer: the input is a developer's own Metal test library; the output is shaders, a binding manifest, and GPU read-back results. Standalone replay speed is not desktop frame rate.
-- Verified on Adreno 8cx Gen 3 (WSL2 ARM64): 23/23 AIR entries of one self-built test library — 5 compute, 6 vertex, 12 fragment entries. That is one library, not a compatibility rate for arbitrary applications.
+The first verified milestone is shared-buffer blit, not a desktop. A Tahoe x86-64
+guest on WSL2 with a GeForce GTX 1060 passed a 4,096-byte fill and a separate
+unaligned fill/copy test checking 8,192 bytes including guards. Texture blits,
+compute, drawing and presentation are not implemented on this path yet.
 
-Live path: [WSM interface and limits](docs/WSM.md) · [queue implementation](runtime/wsm/backend.cpp) · [shader compilation](src/metald3d/wsm/compile.py). Device evidence: [evidence/](evidence/).
+Start with [the native backend](reims/README.md) and the [development sequence](docs/WSM.md).
+The standalone AIR translator is a compiler test fixture. The previous hybrid
+renderer and its launchers are [historical reference only](docs/WSM-legacy.md).
 
-**Reproduce.** The repository ships a public Metal fixture ([tests/fixtures/metaltri.metal](tests/fixtures/metaltri.metal)): compile it with Xcode's `metal` and `metallib`, translate it with `python3 -m metald3d`, and replay it on any Adreno D3D12 device (ARM64 WSL, Windows ARM64, or Windows x64). Full commands: the 复现 section below and [docs/WSM.md](docs/WSM.md).
-
-**Status.** Prototype validated on reference hardware; it does not yet replace macOS Metal.framework, WindowServer, or the full WSM renderer.
-
-**Part of WSM.** Sibling repositories: [x86-core](https://github.com/windows-subsystem-for-macintosh/x86-core) (x86-64 core) · [arm-core](https://github.com/windows-subsystem-for-macintosh/arm-core) (ARM64 core).
+WSM cores: [x86-64](https://github.com/windows-subsystem-for-macintosh/x86-core) ·
+[ARM64](https://github.com/windows-subsystem-for-macintosh/arm-core).
 
 ## 中文
 
-**Metal → Direct3D 12**，面向 WSM 的实验图形后端。不是将 D3DMetal 反编译或逆序调用。
+**后续实时图形开发只走 Reims 原生 D3D12 后端。** 不经过 Vulkan、Mesa、SPIR-V 或 NIR，
+也不回退到旧版软件光栅化路径。
 
-## WSM 实时绘制
+~~~text
+Metal.framework → reims-graphics.bundle → ikernel → gpu-host
+    → Reims wire v3 → D3D12Platform → DXCore / D3D12 → GPU
+~~~
 
-在已安装 WSM 发行版的机器上运行仓库根目录的 **WSM-MetalD3D.cmd**。实时路径保留 Reims、metal2vulkan 和 Vulkan 命令前端，将符合条件的真实 Metal 绘制转到 Adreno 的 D3D12 图形队列。GPU 完成后把结果写回客体渲染目标，跳过相应的软件光栅化。未覆盖的绘制继续走 Lavapipe。新着色器可在目标设备（参考机 MateBook E Go）上按需编译，经软件结果对照再启用。
+当前已在 Tahoe x86-64 客体、WSL2 和 GTX 1060 上通过共享缓冲区填充与复制。
+客体逐字节检查了填充结果和非对齐复制前后的保护区。尚未实现纹理、计算、绘制和桌面呈现。
 
-[实时接入、运行、复现与限制](docs/WSM.md) · [队列实现](runtime/wsm/backend.cpp) · [着色器编译](src/metald3d/wsm/compile.py)
+在配置好的 WSL2 环境中按[构建说明](reims/README.md)准备依赖，然后运行：
 
-当前 WSM 安装的默认组合是 **balanced + adaptive**。同一次提交可串联多段绘制，并在确认输入完全相同时重用已完成的小图层。查看器里的“已绘制”只统计硬件真实完成并回写的绘制，另计软件和图层复用。默认仍由 CPU 编码传图，以便分辨绘制和显示环节的收益。
+~~~sh
+bash reims/build.sh
+python3 -B reims/tahoe.py --metal-check
+python3 -B reims/tahoe.py --metal-copy-check
+~~~
 
-运行仓库根目录的 `WSM-MetalD3D.cmd --demo`，从宿主查看器打开客体 Safari。在 **客体** 访问 http://127.0.0.1:8789/ 即可复测动态光照。也可单独查看三份离线测试页：[滚动](examples/scroll.html) · [三角形与像素读回](examples/triangle.html) · [多光源动画](examples/light-field.html)。仅在宿主浏览这些文件并不能证明 WSM 加速。
+Windows 验证入口：[WSM-MetalD3D.cmd](WSM-MetalD3D.cmd)，只运行上述两项客体验证，不启动桌面。
+[后续开发顺序](docs/WSM.md) · [Reims 命令解码](reims/crates/reims-vgpu-d3d12/src/lib.rs) ·
+[D3D12 提交](reims/crates/reims-vgpu-d3d12/native.cpp)
+
+旧 Vulkan/Mesa 桥接和 [legacy/](legacy/) 入口仅作历史对照，不再增加功能。
+下方 AIR 回放仅用于编译器和离线测试，不是第二条实时路线。
 
 ## 独立 AIR 回放（不依赖 Vulkan）
 
@@ -121,7 +135,7 @@ Windows x64 也可从 x64 VS Developer Command Prompt 运行 tools\build-windows
 - 入口与参数来自真实 AIR；回放命令由本仓库的 C++ 测试端创建，不截取其他应用的命令。
 - 支持有限直线 SSA、向量重排、算术、定长缓冲与部分 AIR intrinsic。当前实现不是通用 LLVM 解释器。使用固定的测试资源布局，32 位索引，范围由提交端保证。
 - 单队列，显式 barrier、fence 与时间戳。现阶段每批同步回读，属于正确性验证，不是性能模型。
-- WSM 现有的 Adreno 桌面输出在独立模块中完成，与本仓库的 AIR 回放是两项不同能力。实时接入按绘制和同步边界判定支持范围，不能把未支持的指令当作成功，也不能直接跨后端使用原始 GPU 指针。
+- 独立回放使用测试提交器，不是实时后端。未支持的指令不能当作成功，跨系统不能使用原始 GPU 指针。
 
 许可证：GPL-3.0-or-later。
 

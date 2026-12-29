@@ -1,0 +1,19 @@
+[package]
+name = "reims-vgpu-d3d12"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+reims-vgpu-graphics = { path = "../../build/crates/reims-vgpu-graphics" }
+zerocopy.workspace = true
+libc.workspace = true
+parking_lot.workspace = true
+
+[lints]
+workspace = true

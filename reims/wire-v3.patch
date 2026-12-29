@@ -1,0 +1,277 @@
+diff --git a/crates/reims-vgpu-graphics/cbindgen.toml b/crates/reims-vgpu-graphics/cbindgen.toml
+index 3e2c428..606991c 100644
+--- a/crates/reims-vgpu-graphics/cbindgen.toml
++++ b/crates/reims-vgpu-graphics/cbindgen.toml
+@@ -302,0 +303 @@ include = [
++    "RgfxPresentSurfaceWait",
+diff --git a/crates/reims-vgpu-graphics/include/reims_graphics_wire.h b/crates/reims-vgpu-graphics/include/reims_graphics_wire.h
+index 7afe357..25fcbd1 100644
+--- a/crates/reims-vgpu-graphics/include/reims_graphics_wire.h
++++ b/crates/reims-vgpu-graphics/include/reims_graphics_wire.h
+@@ -3326,0 +3327,10 @@
++// Where a `PRESENT_SURFACE` message's [`RgfxPresentSurfaceWait`] starts: right after its
++// [`RgfxPresentSurfaceGen`]. A message whose `size` is at least
++// `RGFX_PRESENT_SURFACE_WAIT_OFFSET + size_of::<RgfxPresentSurfaceWait>()` carries it.
++#define RGFX_PRESENT_SURFACE_WAIT_OFFSET 40
++
++// [`RgfxPresentSurfaceWait::flags`]: the message carries no generation. Its
++// [`RgfxPresentSurfaceGen`] only holds the place before the wait, and the present shows the
++// cache as it is, as one without a generation does.
++#define RGFX_PRESENT_WAIT_NO_GEN (1 << 0)
++
+@@ -8004,0 +8015,18 @@ typedef struct {
++// The shared event value the presented surface's frame signals, after the
++// [`RgfxPresentSurfaceGen`] at [`RGFX_PRESENT_SURFACE_WAIT_OFFSET`]: the present is shown once a
++// command buffer that signals the event to `value` or past it has passed to the GPU (the
++// window's copy, submitted after it, then runs after it), or once the event reaches `value`,
++// or `timeout_ms` after its take. It stands for the frame's writers where they have not named
++// themselves yet. An event the host does not hold (`event_obj_id` 0, or no shared event of the
++// sender's that another id holds) waits for nothing.
++typedef struct {
++  // The sender's own id of the shared event.
++  uint64_t event_obj_id;
++  // The value its frame signals.
++  uint64_t value;
++  // How long the present waits for it at most.
++  uint32_t timeout_ms;
++  // [`RGFX_PRESENT_WAIT_NO_GEN`] or 0.
++  uint32_t flags;
++} RgfxPresentSurfaceWait;
++
+diff --git a/crates/reims-vgpu-graphics/include/reims_graphics_wire_sizes.h b/crates/reims-vgpu-graphics/include/reims_graphics_wire_sizes.h
+index 44329ae..e10f7dc 100644
+--- a/crates/reims-vgpu-graphics/include/reims_graphics_wire_sizes.h
++++ b/crates/reims-vgpu-graphics/include/reims_graphics_wire_sizes.h
+@@ -290,0 +291 @@ RGFX_WIRE_SIZE(RgfxPresentSurfaceGen, 8)
++RGFX_WIRE_SIZE(RgfxPresentSurfaceWait, 24)
+diff --git a/crates/reims-vgpu-graphics/src/control.rs b/crates/reims-vgpu-graphics/src/control.rs
+index 4b4d701..86e7d7c 100644
+--- a/crates/reims-vgpu-graphics/src/control.rs
++++ b/crates/reims-vgpu-graphics/src/control.rs
+@@ -646,0 +647 @@ fn present(shared: &Shared, message: &Message, epoch: u64) -> Option<Vec<u8>> {
++            let wait = read_at::<RgfxPresentSurfaceWait>(message, RGFX_PRESENT_SURFACE_WAIT_OFFSET);
+@@ -648,0 +650 @@ fn present(shared: &Shared, message: &Message, epoch: u64) -> Option<Vec<u8>> {
++                    .filter(|_| wait.is_none_or(|w| w.flags & RGFX_PRESENT_WAIT_NO_GEN == 0))
+@@ -650 +652,2 @@ fn present(shared: &Shared, message: &Message, epoch: u64) -> Option<Vec<u8>> {
+-            present_surface(shared, &command, generation, seqno, epoch);
++            let wait = wait.filter(|w| w.event_obj_id != 0);
++            present_surface(shared, &command, generation, wait, seqno, epoch);
+@@ -709,0 +713 @@ fn present_surface(
++    wait: Option<RgfxPresentSurfaceWait>,
+@@ -723,0 +728 @@ fn present_surface(
++        wait,
+diff --git a/crates/reims-vgpu-graphics/src/device.rs b/crates/reims-vgpu-graphics/src/device.rs
+index 8666973..d53e1ec 100644
+--- a/crates/reims-vgpu-graphics/src/device.rs
++++ b/crates/reims-vgpu-graphics/src/device.rs
+@@ -1025 +1025,3 @@ pub trait Host: Send + Sync + 'static {
+-    /// it. The default shows nothing and answers at once, refusing every surface but 0, for a
++    /// it. `wait`, where the present carries one, is the shared event value its frame signals
++    /// ([`RgfxPresentSurfaceWait`]): the surface is shown no sooner than its signaller has
++    /// passed to the GPU, or the event has reached it. The default shows nothing and answers at once, refusing every surface but 0, for a
+@@ -1031,0 +1034 @@ pub trait Host: Send + Sync + 'static {
++        wait: Option<RgfxPresentSurfaceWait>,
+@@ -1034 +1037 @@ pub trait Host: Send + Sync + 'static {
+-        let _ = (display, generation);
++        let _ = (display, generation, wait);
+@@ -3216 +3219 @@ impl Device {
+-    #[cfg(all(test, target_os = "linux"))]
++    #[cfg(all(test, any(target_os = "linux", target_os = "android")))]
+@@ -3513,0 +3517,18 @@ impl CompleteAnswer {
++    /// Android's host can release this source early only after a window draw has read it.
++    /// The control-ring sequence number identifies the present even across a host timeout.
++    #[cfg(target_os = "android")]
++    pub fn android_copy_notice(&self) -> Box<dyn FnOnce() + Send> {
++        let shared = self.shared.clone();
++        let epoch = self.epoch;
++        let notice = RgfxMsgHeader {
++            r#type: 0x49444350, // IDCP, gpu-host's kPresentCopied
++            size: size_of::<RgfxMsgHeader>() as u32,
++            seqno: self.seqno,
++        };
++        Box::new(move || {
++            if let Some(shared) = shared.upgrade() {
++                shared.post_unwaiting(notice.as_bytes(), epoch);
++            }
++        })
++    }
++
+diff --git a/crates/reims-vgpu-graphics/src/device/tests.rs b/crates/reims-vgpu-graphics/src/device/tests.rs
+index ae47271..bf94567 100644
+--- a/crates/reims-vgpu-graphics/src/device/tests.rs
++++ b/crates/reims-vgpu-graphics/src/device/tests.rs
+@@ -197,0 +198 @@ impl Host for TestHost {
++        wait: Option<RgfxPresentSurfaceWait>,
+@@ -199,0 +201 @@ impl Host for TestHost {
++        let _ = wait;
+@@ -852 +854,2 @@ fn malformed_colors_and_kept_presents_are_refused() {
+-/// the surface's CPU generation hands it to the host
++/// the surface's CPU generation hands it to the host, and one whose wait says it carries none
++/// ([`RGFX_PRESENT_WAIT_NO_GEN`]) hands none, whatever lies in the generation's place.
+@@ -868,0 +872,13 @@ fn present_surface_asks_the_host_and_answers_its_word() {
++    for (flags, cpu_gen) in [(0, 13), (RGFX_PRESENT_WAIT_NO_GEN, 14)] {
++        let mut with_wait = present_surface(0, HELD_SURFACE);
++        with_wait.extend_from_slice(RgfxPresentSurfaceGen { cpu_gen }.as_bytes());
++        let wait = RgfxPresentSurfaceWait {
++            event_obj_id: 7,
++            value: 1,
++            timeout_ms: 5,
++            flags,
++        };
++        with_wait.extend_from_slice(wait.as_bytes());
++        let seqno = rig.send(with_wait);
++        assert_eq!(rig.complete(), (seqno, RGFX_STATUS_OK));
++    }
+@@ -875 +891,3 @@ fn present_surface_asks_the_host_and_answers_its_word() {
+-            (HELD_SURFACE, Some(12))
++            (HELD_SURFACE, Some(12)),
++            (HELD_SURFACE, Some(13)),
++            (HELD_SURFACE, None)
+@@ -903,0 +922 @@ impl Host for ResettingHost {
++        _wait: Option<RgfxPresentSurfaceWait>,
+@@ -5061 +5080 @@ fn a_guest_without_doorbell_asks_is_answered_at_any_doorbell_and_not_routed() {
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5072 +5091 @@ fn wait_route_asked(rig: &Rig, obj_id: u64) {
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5082 +5101 @@ fn ring_bell(fd: &wake::Doorbell, count: u64) {
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5099 +5118 @@ fn bell_holds(fd: &wake::Doorbell) -> bool {
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5157 +5176 @@ fn a_routed_doorbell_wakes_its_queue_which_takes_every_buffer_published() {
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5196 +5215 @@ fn a_queue_past_the_routes_or_refused_keeps_its_doorbell_on_the_write() {
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5218 +5237 @@ fn a_reset_drops_the_queues_routes() {
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5287 +5306 @@ fn the_host_s_lock_held_around_its_calls_while_a_route_waits_for_it_holds_up_not
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5322 +5341 @@ fn routing_under_the_host_s_lock<'a>(
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5365 +5384 @@ fn a_queue_s_create_is_answered_while_its_route_waits_for_the_host_s_lock() {
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5411 +5430 @@ fn a_queue_s_doorbells_before_its_route_are_told_to_the_host_with_the_route() {
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5457 +5476 @@ fn a_queue_destroyed_while_its_route_waits_loses_the_route_within_the_destroy()
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5540 +5559 @@ fn a_route_that_lands_after_a_reset_loses_no_doorbell_of_the_ring_s_new_queue()
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5574 +5593 @@ fn a_quiesce_while_a_queue_s_route_waits_for_the_host_s_lock_stops_the_device()
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -5928,0 +5948 @@ impl Host for OrderHost {
++        _wait: Option<RgfxPresentSurfaceWait>,
+diff --git a/crates/reims-vgpu-graphics/src/device/tests/connect.rs b/crates/reims-vgpu-graphics/src/device/tests/connect.rs
+index d7690d8..171a45b 100644
+--- a/crates/reims-vgpu-graphics/src/device/tests/connect.rs
++++ b/crates/reims-vgpu-graphics/src/device/tests/connect.rs
+@@ -473,0 +474 @@ impl Host for AnswersAtRefresh {
++        _wait: Option<RgfxPresentSurfaceWait>,
+diff --git a/crates/reims-vgpu-graphics/src/device/tests/lanes_fuzz.rs b/crates/reims-vgpu-graphics/src/device/tests/lanes_fuzz.rs
+index 294d90c..1cc5ab8 100644
+--- a/crates/reims-vgpu-graphics/src/device/tests/lanes_fuzz.rs
++++ b/crates/reims-vgpu-graphics/src/device/tests/lanes_fuzz.rs
+@@ -124,0 +125 @@ impl Host for FuzzHost {
++        _wait: Option<RgfxPresentSurfaceWait>,
+diff --git a/crates/reims-vgpu-graphics/src/device/tests/pages.rs b/crates/reims-vgpu-graphics/src/device/tests/pages.rs
+index 91d67b9..0e0c7fc 100644
+--- a/crates/reims-vgpu-graphics/src/device/tests/pages.rs
++++ b/crates/reims-vgpu-graphics/src/device/tests/pages.rs
+@@ -243 +243 @@ fn without_doorbell_pages_the_doorbells_are_the_register_s() {
+-        #[cfg(target_os = "linux")]
++        #[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -261 +261 @@ fn without_doorbell_pages_the_doorbells_are_the_register_s() {
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -311 +311 @@ fn a_queue_is_routed_on_its_context_s_doorbell_page() {
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+diff --git a/crates/reims-vgpu-graphics/src/device/tests/posting.rs b/crates/reims-vgpu-graphics/src/device/tests/posting.rs
+index d0b1edb..b99769a 100644
+--- a/crates/reims-vgpu-graphics/src/device/tests/posting.rs
++++ b/crates/reims-vgpu-graphics/src/device/tests/posting.rs
+@@ -911,0 +912 @@ impl Host for AnsweringHost {
++        _wait: Option<RgfxPresentSurfaceWait>,
+diff --git a/crates/reims-vgpu-graphics/src/region.rs b/crates/reims-vgpu-graphics/src/region.rs
+index 277cb1f..62a0eee 100644
+--- a/crates/reims-vgpu-graphics/src/region.rs
++++ b/crates/reims-vgpu-graphics/src/region.rs
+@@ -398,0 +399,6 @@ impl Region {
++    /// Copy back a completed device write while holding the grant against revocation.
++    pub fn write_held(&self, context: u32, offset: u64, data: &[u8]) -> bool {
++        let blocks = self.blocks.lock();
++        Self::in_held(&blocks, context, offset, data.len() as u64) && self.write(offset, data)
++    }
++
+diff --git a/crates/reims-vgpu-graphics/src/wake.rs b/crates/reims-vgpu-graphics/src/wake.rs
+index 575c956..e5eb8c2 100644
+--- a/crates/reims-vgpu-graphics/src/wake.rs
++++ b/crates/reims-vgpu-graphics/src/wake.rs
+@@ -81 +81 @@ mod tests {
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+diff --git a/crates/reims-vgpu-graphics/src/wake/unix.rs b/crates/reims-vgpu-graphics/src/wake/unix.rs
+index aadf00c..55e90e7 100644
+--- a/crates/reims-vgpu-graphics/src/wake/unix.rs
++++ b/crates/reims-vgpu-graphics/src/wake/unix.rs
+@@ -149 +149 @@ pub(crate) fn bell() -> Option<OwnedFd> {
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+@@ -159 +159 @@ pub(crate) fn bell() -> Option<OwnedFd> {
+-    #[cfg(not(target_os = "linux"))]
++    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+diff --git a/crates/reims-vgpu-graphics/src/wire.rs b/crates/reims-vgpu-graphics/src/wire.rs
+index 93e5cf4..3cba5af 100644
+--- a/crates/reims-vgpu-graphics/src/wire.rs
++++ b/crates/reims-vgpu-graphics/src/wire.rs
+@@ -2296,0 +2297,32 @@ pub struct RgfxPresentSurfaceGen {
++/// Where a `PRESENT_SURFACE` message's [`RgfxPresentSurfaceWait`] starts: right after its
++/// [`RgfxPresentSurfaceGen`]. A message whose `size` is at least
++/// `RGFX_PRESENT_SURFACE_WAIT_OFFSET + size_of::<RgfxPresentSurfaceWait>()` carries it.
++pub const RGFX_PRESENT_SURFACE_WAIT_OFFSET: u32 = 40;
++
++/// The shared event value the presented surface's frame signals, after the
++/// [`RgfxPresentSurfaceGen`] at [`RGFX_PRESENT_SURFACE_WAIT_OFFSET`]: the present is shown once a
++/// command buffer that signals the event to `value` or past it has passed to the GPU (the
++/// window's copy, submitted after it, then runs after it), or once the event reaches `value`,
++/// or `timeout_ms` after its take. It stands for the frame's writers where they have not named
++/// themselves yet. An event the host does not hold (`event_obj_id` 0, or no shared event of the
++/// sender's that another id holds) waits for nothing.
++#[repr(C)]
++#[derive(
++    Clone, Copy, Debug, Default, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout,
++)]
++pub struct RgfxPresentSurfaceWait {
++    /// The sender's own id of the shared event.
++    pub event_obj_id: u64,
++    /// The value its frame signals.
++    pub value: u64,
++    /// How long the present waits for it at most.
++    pub timeout_ms: u32,
++    /// [`RGFX_PRESENT_WAIT_NO_GEN`] or 0.
++    pub flags: u32,
++}
++
++/// [`RgfxPresentSurfaceWait::flags`]: the message carries no generation. Its
++/// [`RgfxPresentSurfaceGen`] only holds the place before the wait, and the present shows the
++/// cache as it is, as one without a generation does.
++pub const RGFX_PRESENT_WAIT_NO_GEN: u32 = 1 << 0;
++
+@@ -2844,0 +2877,5 @@ const _: () = {
++    assert!(
++        RGFX_PRESENT_SURFACE_GEN_OFFSET as usize + size_of::<RgfxPresentSurfaceGen>()
++            == RGFX_PRESENT_SURFACE_WAIT_OFFSET as usize
++    );
++    assert!(size_of::<RgfxPresentSurfaceWait>() == 24);
